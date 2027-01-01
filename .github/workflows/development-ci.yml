@@ -150,6 +150,13 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+      - name: Link to the signed Preview download
+        if: needs.authorize.outputs.persistent == 'true' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
+        env:
+          SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          printf '### Signed Preview APK\nThe automatic signer runs after this build completes. Open [commit checks](%s/%s/commit/%s/checks) and select **Download signed Preview APK** for the APK, checksum and metadata.\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$SOURCE" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Verify APK and prepare ephemeral download
         if: needs.authorize.outputs.persistent == 'false'
         id: package
@@ -199,7 +206,7 @@ jobs:
       - name: Load the administrator-reviewed verifier and check workflow identity
         env:
           GH_TOKEN: ${{ github.token }}
-          TRUSTED: ${{ vars.BEEB_MAIN_SIGNING_REVISION || vars.BEEB_SIGNING_REVISION }}
+          TRUSTED: ${{ vars.BEEB_DOWNLOAD_SIGNING_REVISION || vars.BEEB_MAIN_SIGNING_REVISION || vars.BEEB_SIGNING_REVISION }}
           ARTIFACT_ID: ${{ needs.build.outputs.artifact }}
         shell: bash
         run: |

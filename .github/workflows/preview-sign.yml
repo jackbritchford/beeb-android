@@ -46,6 +46,8 @@ jobs:
   sign:
     needs: authorize
     if: github.run_attempt == '1'
+    outputs:
+      download: ${{ steps.upload.outputs.artifact-url }}
     environment: preview-pr-signing
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -63,7 +65,7 @@ jobs:
       - name: Verify pinned signer and load reviewed helper
         env:
           GH_TOKEN: ${{ github.token }}
-          TRUSTED: ${{ vars.BEEB_SIGNING_REVISION }}
+          TRUSTED: ${{ vars.BEEB_DOWNLOAD_SIGNING_REVISION || vars.BEEB_SIGNING_REVISION }}
         run: |
           [[ "$TRUSTED" =~ ^[0-9a-f]{40}$ && "$EXPECTED_CERT" =~ ^[0-9a-f]{64}$ ]]
           api="repos/$GITHUB_REPOSITORY/contents"
@@ -128,3 +130,21 @@ jobs:
         env:
           DOWNLOAD: ${{ steps.upload.outputs.artifact-url }}
         run: printf '\n[Download signed APK, checksum and metadata](%s)\n' "$DOWNLOAD" >> "$GITHUB_STEP_SUMMARY"
+
+  download:
+    name: Publish APK link on source commit
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ github.event.workflow_run.head_sha }}
+          DOWNLOAD: ${{ needs.sign.outputs.download }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SOURCE" \
+            -f state=success -f context='Download signed Preview APK' \
+            -f description='Download APK, checksum and metadata' -f target_url="$DOWNLOAD" >/dev/null
+          printf '[Download signed Preview APK](%s)\n' "$DOWNLOAD" >> "$GITHUB_STEP_SUMMARY"
