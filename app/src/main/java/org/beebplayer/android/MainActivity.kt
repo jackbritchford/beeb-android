@@ -237,9 +237,17 @@ class MainActivity : ComponentActivity() {
             content.addView(label("Continue Watching", 24f))
             val line = LinearLayout(this)
             history.forEach { record ->
-                val target = record.target ?: record.episode
-                val view = card(target.copy(subtitle = (if (record.completed) "Up next · " else "Resume · ") + target.subtitle)) {
-                    if (record.completed && record.next == null) openShow(Programme(record.episode.showId, record.episode.title)) else episode(target, record.next)
+                val target = record.target
+                val item = target ?: record.episode
+                val action = when {
+                    target == null -> "View programme"
+                    record.completed -> "Up next"
+                    else -> "Resume"
+                }
+                val detail = if (target == null) item.title else item.subtitle.ifBlank { item.title }
+                val view = card(item.copy(subtitle = "$action · $detail")) {
+                    if (target == null) openShow(Programme(item.showId, item.title))
+                    else episode(target, record.nextAfterTarget)
                 }
                 view.setOnLongClickListener { AlertDialog.Builder(this).setMessage("Remove ${record.episode.title} from Continue Watching?").setPositiveButton("Remove") { _, _ -> store.remove(record.episode.showId); renderHome() }.setNegativeButton("Cancel", null).show(); true }
                 line.addView(view, LinearLayout.LayoutParams(dp(250), -2).apply { marginEnd = dp(16) })
