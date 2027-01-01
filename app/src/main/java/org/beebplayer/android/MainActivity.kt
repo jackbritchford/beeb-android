@@ -38,6 +38,9 @@ class MainActivity : ComponentActivity() {
         } else bytes?.fill(0)
     }
     private var searchQuery = ""
+    private var searchOrder = CatalogueSearch.Order.BEST_MATCH
+    private var searchUhdOnly = false
+    private var searchChannel = ""
     private var searchInput: EditText? = null
     private var searchUpdate: Runnable? = null
     private val searchWorker = Executors.newSingleThreadExecutor()
@@ -100,8 +103,27 @@ class MainActivity : ComponentActivity() {
         val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(8), dp(10), dp(30)); clipChildren = false }
         scroll.addView(body); root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(24) }); setContentView(root)
-        if (!handleLaunch(intent)) home()
+        val savedSearch = savedInstanceState?.getBundle("search")
+        if (savedSearch != null) {
+            searchQuery = savedSearch.getString("query").orEmpty().take(200)
+            searchOrder = CatalogueSearch.Order.entries.firstOrNull { it.name == savedSearch.getString("order") }
+                ?: CatalogueSearch.Order.BEST_MATCH
+            searchUhdOnly = savedSearch.getBoolean("uhdOnly")
+            searchChannel = savedSearch.getString("channel").orEmpty().take(120)
+            search()
+        } else if (!handleLaunch(intent)) home()
         io.execute { LiveHomeChannels.refreshIfNeeded(this) }
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (searchInput != null) {
+            outState.putBundle("search", Bundle().apply {
+                putString("query", searchQuery)
+                putString("order", searchOrder.name)
+                putBoolean("uhdOnly", searchUhdOnly)
+                putString("channel", searchChannel)
+            })
+        }
+        super.onSaveInstanceState(outState)
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); handleLaunch(intent) }
     private fun handleLaunch(incoming: Intent): Boolean {
@@ -129,6 +151,7 @@ class MainActivity : ComponentActivity() {
     private fun focus(view: View) { view.isFocusable = true; view.isFocusableInTouchMode = true; view.background = border(false); view.setOnFocusChangeListener { v, on -> v.background = border(on) } }
     private fun button(text: String, action: () -> Unit) = Button(this).apply { this.text = text; isAllCaps = false; textSize = 18f; setTextColor(Color.WHITE); setPadding(dp(20), dp(8), dp(20), dp(8)); focus(this); setOnClickListener { action() } }
     private fun updateTabs() {
+        tabViews["Search"]?.nextFocusDownId = searchInput?.id ?: View.NO_ID
         tabViews.forEach { (name, item) ->
             val selected = name == currentTab
             val focused = item.hasFocus()
@@ -308,12 +331,15 @@ class MainActivity : ComponentActivity() {
         currentTab="Search"; returnScreen={ search() }; reset("Search")
         val bar=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(dp(10),dp(3),dp(10),dp(3)); background=GradientDrawable().apply { setColor(0xFF24212B.toInt());cornerRadius=dp(30).toFloat() } }
         val field=EditText(this).apply {
+            id = R.id.search_query
             hint="Search programmes";textSize=20f;setTextColor(Color.WHITE);setHintTextColor(0xFFAAA9B2.toInt())
             setSingleLine(true);inputType=InputType.TYPE_CLASS_TEXT;imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             filters=arrayOf(android.text.InputFilter.LengthFilter(200));background=null;setPadding(dp(16),dp(12),dp(16),dp(12));setText(searchQuery)
         }; searchInput=field
+        tabViews["Search"]?.nextFocusDownId = field.id
         bar.addView(field,LinearLayout.LayoutParams(0,dp(58),1f))
         val mic=ImageButton(this).apply {
+            id = R.id.search_voice
             contentDescription="Search by voice";setImageResource(R.drawable.search_mic);imageTintList=android.content.res.ColorStateList.valueOf(Color.WHITE)
             setPadding(dp(14),dp(14),dp(14),dp(14));isFocusable=true
             background=GradientDrawable().apply { shape=GradientDrawable.OVAL;setColor(0xFF393340.toInt()) }
@@ -333,19 +359,42 @@ class MainActivity : ComponentActivity() {
         content.addView(bar)
         val status=label("",15f,true);content.addView(status)
         val results=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL };content.addView(results)
+        var channels = emptyList<String>()
+        lateinit var channelButton: Button
+        fun channelLabel() = when {
+            searchChannel.isNotEmpty() -> "Channel: $searchChannel"
+            channels.isEmpty() -> "Load channels"
+            else -> "Channel: All"
+        }
         fun render(moveFocus: Boolean = false) {
             if(searchInput!==field) return
             val query=searchQuery; val revision=++searchRevision
+            val order = searchOrder
+            val uhdOnly = searchUhdOnly
+            val channel = searchChannel
             searchTask?.cancel(true)
             searchTask=searchWorker.submit {
-                val matches=try { catalogue.search(query) } catch (_: java.util.concurrent.CancellationException) { return@submit }
+                val matches=try { catalogue.search(query, order, uhdOnly, channel) } catch (_: java.util.concurrent.CancellationException) { return@submit }
+                val choices = catalogue.indexedChannels
                 main.post {
                     if(isDestroyed || searchInput!==field || revision!=searchRevision) return@post
+                    channels = choices
+                    channelButton.text = channelLabel()
                     results.removeAllViews()
-                    results.addView(label(if(query.isBlank()) "Find programmes by title or description" else "${matches.size} ${if(matches.size==1) "result" else "results"} for “$query”",18f,true))
+                    val message = when {
+                        query.isBlank() && channel.isNotEmpty() -> "${matches.size} programmes on $channel"
+                        query.isNotBlank() && channel.isNotEmpty() && matches.isEmpty() -> "No results for “$query” on $channel."
+                        query.isBlank() -> "Find programmes by title or description"
+                        uhdOnly && matches.isEmpty() -> "No 4K results for “$query”. Turn off 4K only to search all programmes."
+                        else -> "${matches.size} ${if(matches.size==1) "result" else "results"} for “$query”"
+                    }
+                    results.addView(label(message,18f,true))
                     var shown=0;lateinit var more: TextView
                     fun append() {
-                        results.removeView(more); val next=matches.drop(shown).take(if(shown==0)9 else 30);shown+=next.size
+                        results.removeView(more)
+                        val end = minOf(matches.size, shown + if (shown == 0) 9 else 30)
+                        val next = matches.subList(shown, end)
+                        shown = end
                         val previous=content;content=results
                         try { grid(next,::openShow) } finally { content=previous }
                         if(shown<matches.size)results.addView(more)
@@ -354,6 +403,59 @@ class MainActivity : ComponentActivity() {
                     if(moveFocus) (0 until results.childCount).map {results.getChildAt(it)}.filterIsInstance<LinearLayout>().firstOrNull()?.getChildAt(0)?.requestFocus()
                 }
             }
+        }
+        val orderLabels = arrayOf("Best match", "A–Z", "Z–A")
+        fun sortLabel() = "Sort: ${orderLabels[searchOrder.ordinal]}"
+        fun filterLabel() = if (searchUhdOnly) "4K only: On" else "4K only: Off"
+        lateinit var sort: Button
+        sort = button(sortLabel()) {
+            AlertDialog.Builder(this).setTitle("Sort results")
+                .setSingleChoiceItems(orderLabels, searchOrder.ordinal) { dialog, index ->
+                    searchOrder = CatalogueSearch.Order.entries[index]
+                    sort.text = sortLabel()
+                    dialog.dismiss()
+                    render()
+                }.show()
+        }
+        // A single-line EditText otherwise uses the first Up press to move the cursor.
+        field.setOnKeyListener { _, key, event ->
+            key == KeyEvent.KEYCODE_DPAD_UP && event.action == KeyEvent.ACTION_DOWN && sort.requestFocus()
+        }
+        sort.id = R.id.search_sort
+        sort.nextFocusDownId = field.id
+        pageHeader.addView(sort)
+        lateinit var filter: Button
+        filter = button(filterLabel()) {
+            searchUhdOnly = !searchUhdOnly
+            filter.text = filterLabel()
+            render()
+        }
+        filter.id = R.id.search_uhd_filter
+        pageHeader.addView(filter, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) })
+        channelButton = button(channelLabel()) {
+            if (channels.isEmpty() && searchChannel.isEmpty()) {
+                refreshCatalogue(status, true) { render() }
+            } else {
+                val choices = (listOf("") + channels + listOf(searchChannel)).distinct()
+                val labels = choices.map { it.ifEmpty { "All channels" } }.toTypedArray()
+                AlertDialog.Builder(this).setTitle("Programme channel")
+                    .setSingleChoiceItems(labels, choices.indexOf(searchChannel)) { dialog, index ->
+                        searchChannel = choices[index]
+                        channelButton.text = channelLabel()
+                        dialog.dismiss()
+                        render()
+                    }.show()
+            }
+        }.apply {
+            id = R.id.search_channel_filter
+            setSingleLine()
+            maxWidth = dp(240)
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        if (resources.configuration.screenWidthDp >= 900 && resources.configuration.fontScale <= 1.2f) {
+            pageHeader.addView(channelButton, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        } else {
+            content.addView(channelButton, content.indexOfChild(bar) + 1, LinearLayout.LayoutParams(-2, -2))
         }
         field.addTextChangedListener(object:android.text.TextWatcher {
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit

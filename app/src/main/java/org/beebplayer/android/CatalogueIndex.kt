@@ -21,20 +21,25 @@ class CatalogueIndex(context: Context, private val api: BbcApi) {
     fun allUhd() = items.filter { it.uhd }.sortedBy { normal(it.title) }
     @Volatile private var searchSource: List<Programme>? = null
     @Volatile private var searchEntries = emptyList<CatalogueSearch.Entry>()
+    @Volatile internal var indexedChannels: List<String> = emptyList()
+        private set
     private val searchLock = Any()
     private fun indexed(): List<CatalogueSearch.Entry> = synchronized(searchLock) {
         val current=items
         if(searchSource !== current) {
             val next=CatalogueSearch.index(current)
+            indexedChannels = current.asSequence().map { it.channel }.filter { it.isNotBlank() }.distinct().sorted().toList()
             searchEntries=next; searchSource=current
         }
         searchEntries
     }
-    fun search(query: String): List<Programme> = CatalogueSearch.search(indexed(), query)
+    fun search(query: String, order: CatalogueSearch.Order = CatalogueSearch.Order.BEST_MATCH, uhdOnly: Boolean = false, channel: String = "") =
+        CatalogueSearch.search(indexed(), query, order, uhdOnly, channel)
     @Synchronized fun discover(show: Programme, episodes: List<Programme>) {
         if(episodes.none { it.uhd }) return
         knownUhd.add(show.id)
-        val p=show.copy(uhd=true,hdr=episodes.any { it.hdr })
+        val p=show.copy(uhd=true,hdr=episodes.any { it.hdr },
+            channel = show.channel.ifBlank { items.firstOrNull { it.id == show.id }?.channel.orEmpty() })
         items=items.filterNot { it.id==p.id }+p
         save(items,updated)
     }
