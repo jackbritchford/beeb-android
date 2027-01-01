@@ -33,9 +33,11 @@ class SearchFiltersTest {
     @Test fun remoteSortAndFilterSearchResults() {
         val context = ins.targetContext
         val activity = ins.startActivitySync(Intent(context, MainActivity::class.java)
+            .setAction(Intent.ACTION_APPLICATION_PREFERENCES)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         fun labels() = views(activity.window.decorView).filterIsInstance<TextView>()
-        fun titles() = labels().map { it.text.toString() }.filter { it.startsWith("Programme ") }
+        fun titles() = labels().filterNot { it is EditText }.map { it.text.toString() }
+            .filter { it.startsWith("Programme ") }
         fun key(code: Int) = ins.sendKeyDownUpSync(code)
         try {
             ins.runOnMainSync {
@@ -45,11 +47,17 @@ class SearchFiltersTest {
                 CatalogueIndex::class.java.getDeclaredField("items").apply { isAccessible = true }.set(catalogue, items)
                 CatalogueIndex::class.java.getDeclaredField("updated").apply { isAccessible = true }
                     .setLong(catalogue, System.currentTimeMillis())
-                views(activity.window.decorView).single { it.contentDescription == "Search" }.performClick()
+                views(activity.window.decorView).single { it.contentDescription == "Search" }.requestFocus()
+            }
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            key(KeyEvent.KEYCODE_DPAD_DOWN)
+            await("one press from Search to the text field") { activity.currentFocus is EditText }
+            ins.runOnMainSync {
                 labels().filterIsInstance<EditText>().single().setText("P")
             }
             await("first nine of twenty results") { titles() == (10..18).map { "Programme $it" } }
-            ins.runOnMainSync { labels().single { it.text == "Sort: Best match" }.requestFocus() }
+            key(KeyEvent.KEYCODE_DPAD_UP)
+            await("sort control above the input") { (activity.currentFocus as? TextView)?.text == "Sort: Best match" }
             key(KeyEvent.KEYCODE_DPAD_CENTER)
             await("sort choices") { !activity.hasWindowFocus() }
             key(KeyEvent.KEYCODE_DPAD_DOWN)
@@ -61,9 +69,13 @@ class SearchFiltersTest {
             key(KeyEvent.KEYCODE_DPAD_CENTER)
             await("one UHD result") { titles() == listOf("Programme 28") }
             ins.runOnMainSync { labels().filterIsInstance<EditText>().single().setText("Programme 12") }
-            await("empty filtered state") { labels().any { it.text.startsWith("No 4K results") } }
+            await("empty filtered state") {
+                titles().isEmpty() && labels().any { it.text.startsWith("No 4K results") }
+            }
             key(KeyEvent.KEYCODE_DPAD_CENTER)
-            await("matching SD result after toggling off") { titles() == listOf("Programme 12") }
+            await("matching SD result after toggling off") {
+                titles() == listOf("Programme 12") && labels().any { it.text.startsWith("1 result for") }
+            }
             ins.runOnMainSync {
                 assertEquals("Programme 12", labels().filterIsInstance<EditText>().single().text.toString())
             }

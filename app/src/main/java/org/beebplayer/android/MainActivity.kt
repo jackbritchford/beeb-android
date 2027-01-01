@@ -131,6 +131,7 @@ class MainActivity : ComponentActivity() {
     private fun focus(view: View) { view.isFocusable = true; view.isFocusableInTouchMode = true; view.background = border(false); view.setOnFocusChangeListener { v, on -> v.background = border(on) } }
     private fun button(text: String, action: () -> Unit) = Button(this).apply { this.text = text; isAllCaps = false; textSize = 18f; setTextColor(Color.WHITE); setPadding(dp(20), dp(8), dp(20), dp(8)); focus(this); setOnClickListener { action() } }
     private fun updateTabs() {
+        tabViews["Search"]?.nextFocusDownId = searchInput?.id ?: View.NO_ID
         tabViews.forEach { (name, item) ->
             val selected = name == currentTab
             val focused = item.hasFocus()
@@ -310,10 +311,12 @@ class MainActivity : ComponentActivity() {
         currentTab="Search"; returnScreen={ search() }; reset("Search")
         val bar=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(dp(10),dp(3),dp(10),dp(3)); background=GradientDrawable().apply { setColor(0xFF24212B.toInt());cornerRadius=dp(30).toFloat() } }
         val field=EditText(this).apply {
+            id = View.generateViewId()
             hint="Search programmes";textSize=20f;setTextColor(Color.WHITE);setHintTextColor(0xFFAAA9B2.toInt())
             setSingleLine(true);inputType=InputType.TYPE_CLASS_TEXT;imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             filters=arrayOf(android.text.InputFilter.LengthFilter(200));background=null;setPadding(dp(16),dp(12),dp(16),dp(12));setText(searchQuery)
         }; searchInput=field
+        tabViews["Search"]?.nextFocusDownId = field.id
         bar.addView(field,LinearLayout.LayoutParams(0,dp(58),1f))
         val mic=ImageButton(this).apply {
             contentDescription="Search by voice";setImageResource(R.drawable.search_mic);imageTintList=android.content.res.ColorStateList.valueOf(Color.WHITE)
@@ -380,6 +383,11 @@ class MainActivity : ComponentActivity() {
                     render()
                 }.show()
         }
+        // A single-line EditText otherwise uses the first Up press to move the cursor.
+        field.setOnKeyListener { _, key, event ->
+            key == KeyEvent.KEYCODE_DPAD_UP && event.action == KeyEvent.ACTION_DOWN && sort.requestFocus()
+        }
+        sort.nextFocusDownId = field.id
         pageHeader.addView(sort)
         lateinit var filter: Button
         filter = button(filterLabel()) {
