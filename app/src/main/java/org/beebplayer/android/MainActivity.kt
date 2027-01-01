@@ -284,16 +284,26 @@ class MainActivity : ComponentActivity() {
         returnScreen={ uhdCatalogue() }; reset("4K UHD")
         val items=catalogue.allUhd()
         content.addView(label("${items.size} programmes",16f,true))
-        var shown=0
+        var shown = 0
         lateinit var more: TextView
+        val status = label("", 15f, true)
+        val refresh = discoveryText("Refresh catalogue") { refreshCatalogue(status,true) { if(currentTab=="Browse") uhdCatalogue() } }
         fun append() {
-            if(::content.isInitialized) content.removeView(more)
-            val next=items.drop(shown).take(30); shown+=next.size; grid(next,::openShow)
-            more.text="Show more programmes  ›"; if(shown<items.size) content.addView(more)
+            val moveFocus = more.hasFocus()
+            content.removeView(more)
+            content.removeView(status)
+            content.removeView(refresh)
+            val firstNewRow = content.childCount
+            val end = minOf(shown + 30, items.size)
+            grid(items.subList(shown, end), ::openShow)
+            shown = end
+            if (shown < items.size) content.addView(more)
+            content.addView(status)
+            content.addView(refresh)
+            if (moveFocus) focusFirstCard(content, firstNewRow)
         }
-        more=discoveryText("Show more programmes  ›") { append() }; append()
-        val status=label("",15f,true);content.addView(status)
-        content.addView(discoveryText("Refresh catalogue") { refreshCatalogue(status,true) { if(currentTab=="Browse") uhdCatalogue() } })
+        more = discoveryText("Show more programmes  ›") { append() }
+        append()
         refreshCatalogue(status,false) { if(currentTab=="Browse") uhdCatalogue() }
     }
     private fun refreshCatalogue(status: TextView, force: Boolean, done: () -> Unit) {
@@ -303,6 +313,9 @@ class MainActivity : ComponentActivity() {
             refreshingCatalogue=false
             if(!isDestroyed && status.isAttachedToWindow) result.fold({ status.text="Catalogue updated";done() },{ status.text="Using the saved catalogue. Refresh is unavailable right now." })
         } }
+    }
+    private fun focusFirstCard(rows: LinearLayout, firstRow: Int) {
+        rows.getChildAt(firstRow)?.getFocusables(View.FOCUS_FORWARD)?.firstOrNull()?.requestFocus()
     }
     private fun search() {
         currentTab="Search"; returnScreen={ search() }; reset("Search")
@@ -345,10 +358,14 @@ class MainActivity : ComponentActivity() {
                     results.addView(label(if(query.isBlank()) "Find programmes by title or description" else "${matches.size} ${if(matches.size==1) "result" else "results"} for “$query”",18f,true))
                     var shown=0;lateinit var more: TextView
                     fun append() {
-                        results.removeView(more); val next=matches.drop(shown).take(if(shown==0)9 else 30);shown+=next.size
+                        val continueBrowsing = more.hasFocus()
+                        results.removeView(more)
+                        val firstNewRow = results.childCount
+                        val next=matches.drop(shown).take(if(shown==0)9 else 30);shown+=next.size
                         val previous=content;content=results
                         try { grid(next,::openShow) } finally { content=previous }
                         if(shown<matches.size)results.addView(more)
+                        if (continueBrowsing) focusFirstCard(results, firstNewRow)
                     }
                     more=discoveryText("More results  ›") { append() };append()
                     if(moveFocus) (0 until results.childCount).map {results.getChildAt(it)}.filterIsInstance<LinearLayout>().firstOrNull()?.getChildAt(0)?.requestFocus()
