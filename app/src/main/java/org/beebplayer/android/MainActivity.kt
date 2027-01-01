@@ -275,7 +275,7 @@ class MainActivity : ComponentActivity() {
         val id=generation
         io.execute { val result=runCatching { api.genres() }; main.post { if(generation==id && !isDestroyed) result.fold({ categories ->
             categories.chunked(3).forEach { group -> val row=LinearLayout(this); group.forEach { (key,title) ->
-                row.addView(discoveryText(title) { page(key,true,1) },LinearLayout.LayoutParams(0,dp(54),1f).apply { marginEnd=dp(14) })
+                row.addView(discoveryText(title) { page(key, true, 1, title) },LinearLayout.LayoutParams(0,dp(54),1f).apply { marginEnd=dp(14) })
             }; repeat(3-group.size) { row.addView(View(this),LinearLayout.LayoutParams(0,1,1f)) }; categoriesHost.addView(row) }
         },{ categoriesHost.addView(label("Categories unavailable. A–Z and 4K UHD are still available.",16f,true)) }) } }
     }
@@ -369,13 +369,31 @@ class MainActivity : ComponentActivity() {
         content.addView(discoveryText("Refresh catalogue") { refreshCatalogue(status,true) { render() } })
         render();refreshCatalogue(status,false) { render() }
     }
-    private fun page(key: String, category: Boolean, number: Int) {
+    private fun page(key: String, category: Boolean, number: Int, title: String = key.replaceFirstChar(Char::uppercase)) {
+        showProgrammePages(title, category, number) { page, recent -> api.page(key, category, page, recent) }
+    }
+
+    internal fun showProgrammePages(title: String, category: Boolean, firstPage: Int, lookup: (Int, Boolean) -> Page) {
         if (backStack.isEmpty()) backStack.add { browse() }
-        returnScreen = { page(key, category, number) }
-        load(key.replaceFirstChar(Char::uppercase), { api.page(key, category, number) }) { result ->
-            val bar = LinearLayout(this); if (number > 1) bar.addView(button("‹ Previous") { page(key, category, number - 1) }); bar.addView(label("  Page $number / ${result.totalPages}  ", 18f)); if (number < result.totalPages) bar.addView(button("Next ›") { page(key, category, number + 1) }); content.addView(bar)
-            grid(result.shows, ::openShow)
+        fun open(number: Int, recent: Boolean, focusOrder: Boolean = false) {
+            returnScreen = { open(number, recent) }
+            load(title, { lookup(number, recent) }) { result ->
+                if (category) {
+                    val order = button(if (recent) "Order: Most recent" else "Order: Title A–Z") {
+                        open(1, !recent, focusOrder = true)
+                    }
+                    pageHeader.addView(order)
+                    if (focusOrder) order.post { if (order.isAttachedToWindow) order.requestFocus() }
+                }
+                val bar = LinearLayout(this)
+                if (number > 1) bar.addView(button("‹ Previous") { open(number - 1, recent) })
+                bar.addView(label("  Page $number / ${result.totalPages}  ", 18f))
+                if (number < result.totalPages) bar.addView(button("Next ›") { open(number + 1, recent) })
+                content.addView(bar)
+                grid(result.shows, ::openShow)
+            }
         }
+        open(firstPage, false)
     }
     private fun openShow(show: Programme) {
         val previousScreen = returnScreen
