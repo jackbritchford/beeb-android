@@ -47,3 +47,14 @@ class PreviewPolicyTest(unittest.TestCase):
         for values in ([], [42], ["042"], ["42", ""]):
             with self.assertRaises(ValueError):
                 self.check_policy(values)
+
+    def test_manual_feature_preview_requires_matching_commit_and_allowed_actor(self):
+        self.run["event"] = "workflow_dispatch"
+        policy.authorize(self.repo, self.run, None, ["42"], "b"*40)
+        with self.assertRaises(ValueError):
+            policy.authorize(self.repo, self.run, None, ["42"], "c"*40)
+        with self.assertRaises(ValueError):
+            policy.authorize(self.repo, self.run, None, ["43"], "b"*40)
+        self.run["head_branch"] = "main"
+        with self.assertRaises(ValueError):
+            policy.authorize(self.repo, self.run, None, ["42"], "b"*40)

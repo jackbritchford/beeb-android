@@ -89,9 +89,11 @@ def main():
         number = int(env["PR_NUMBER"])
         source = run_info["head_branch"]
         sha = env["MERGE_SHA"]
-        label = f"PR-{number}"
-        metadata.update(pullRequest=number, destinationBranch="main",
-                        headCommit=run_info["head_sha"], testedMergeCommit=sha)
+        label = slug(source)
+        if number:
+            label = f"PR-{number}"
+            metadata.update(pullRequest=number, destinationBranch="main",
+                            headCommit=run_info["head_sha"], testedMergeCommit=sha)
     elif pr:
         request = event["pull_request"]
         source = request["head"]["ref"]

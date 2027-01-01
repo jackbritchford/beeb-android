@@ -135,28 +135,28 @@ jobs:
           ./gradlew --no-daemon "${tasks[@]}" :app:assembleDebug
 
       - name: Verify APK for signing
-        if: needs.authorize.outputs.persistent == 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+        if: needs.authorize.outputs.persistent == 'true'
         id: input
         run: python3 scripts/development-apk.py --prepare
 
       - name: Transfer verified APK to isolated signer
-        if: needs.authorize.outputs.persistent == 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+        if: needs.authorize.outputs.persistent == 'true'
         id: transfer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: signing-input-${{ github.run_id }}-${{ github.sha }}-${{ steps.input.outputs.digest }}
+          name: signing-input-${{ github.run_id }}-${{ github.sha }}-${{ steps.input.outputs.digest }}-${{ env.VERIFICATION }}
           path: ${{ runner.temp }}/beeb-input.bin
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
 
       - name: Verify APK and prepare ephemeral download
-        if: needs.authorize.outputs.persistent == 'false' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+        if: needs.authorize.outputs.persistent == 'false'
         id: package
         run: python3 scripts/development-apk.py
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: needs.authorize.outputs.persistent == 'false' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+        if: needs.authorize.outputs.persistent == 'false'
         id: upload
         with:
           name: ${{ steps.package.outputs.name }}
@@ -169,7 +169,7 @@ jobs:
           retention-days: ${{ github.event_name == 'pull_request' && 3 || 7 }}
 
       - name: Link artifact
-        if: needs.authorize.outputs.persistent == 'false' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+        if: needs.authorize.outputs.persistent == 'false'
         env:
           DOWNLOAD: ${{ steps.upload.outputs.artifact-url }}
         run: printf '\n[Download APK, checksum and metadata](%s)\n' "$DOWNLOAD" >> "$GITHUB_STEP_SUMMARY"
@@ -199,7 +199,7 @@ jobs:
       - name: Load the administrator-reviewed verifier and check workflow identity
         env:
           GH_TOKEN: ${{ github.token }}
-          TRUSTED: ${{ vars.BEEB_SIGNING_REVISION }}
+          TRUSTED: ${{ vars.BEEB_MAIN_SIGNING_REVISION || vars.BEEB_SIGNING_REVISION }}
           ARTIFACT_ID: ${{ needs.build.outputs.artifact }}
         shell: bash
         run: |
