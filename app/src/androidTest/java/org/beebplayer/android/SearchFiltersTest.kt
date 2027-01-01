@@ -73,8 +73,8 @@ class SearchFiltersTest {
         }
         val programmes = listOf(
             Programme("m0000001", "Planet coast", channel = "BBC One"),
-            Programme("m0000002", "Planet mountains", channel = "BBC Two", uhd = true),
-            Programme("m0000003", "Planet rivers", channel = "BBC Two"),
+            Programme("m0000002", "Planet’s mountains", channel = "BBC Two", uhd = true),
+            Programme("m0000003", "Planet's rivers", channel = "BBC Two"),
             Programme("m0000004", "City", channel = "BBC Two")
         )
         try {
@@ -100,15 +100,15 @@ class SearchFiltersTest {
                 await("channel picker") { !activity.hasWindowFocus() }
                 repeat(2) { ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN) }
                 ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
-                await("BBC Two programmes before typing") { resultTitles() == listOf("City", "Planet mountains", "Planet rivers") }
-                scenario.onActivity { views(it.window.decorView).filterIsInstance<EditText>().single().setText("Planet") }
-                await("two matching channel programmes") { resultTitles() == listOf("Planet mountains", "Planet rivers") }
+                await("BBC Two programmes before typing") { resultTitles() == listOf("City", "Planet's rivers", "Planet’s mountains") }
+                scenario.onActivity { views(it.window.decorView).filterIsInstance<EditText>().single().setText("Planets") }
+                await("two matching channel programmes") { resultTitles() == listOf("Planet's rivers", "Planet’s mountains") }
                 select("4K only: Off")
-                await("channel and UHD together") { resultTitles() == listOf("Planet mountains") }
+                await("channel and UHD together") { resultTitles() == listOf("Planet’s mountains") }
                 scenario.recreate()
                 scenario.onActivity { activity = it }
                 await("restored channel selection") {
-                    resultTitles() == listOf("Planet mountains") &&
+                    resultTitles() == listOf("Planet’s mountains") &&
                         views(activity.window.decorView).filterIsInstance<TextView>().any { it.text == "Channel: BBC Two" }
                 }
             }

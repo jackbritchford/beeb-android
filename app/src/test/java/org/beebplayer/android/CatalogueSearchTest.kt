@@ -4,6 +4,17 @@ import org.junit.Test
 import java.util.concurrent.CancellationException
 
 class CatalogueSearchTest {
+ @Test fun tvKeyboardApostrophesMatchBothSpellingsAndOmittedPunctuation() {
+  val index = CatalogueSearch.index(listOf(
+   Programme("title", "Ardal O’Hanlon"),
+   Programme("summary", "Behind the scenes", summary = "Ardal O'Hanlon visits"),
+   Programme("other", "Other programme")
+  ))
+  for (query in listOf("Ardal O'Hanlon", "Ardal O’Hanlon", "Ardal OHanlon")) {
+   assertEquals(listOf("title", "summary"), CatalogueSearch.search(index, query).map { it.id })
+  }
+  assertTrue(CatalogueSearch.search(index, "’").isEmpty())
+ }
  @Test fun normalisedCatalogueRanksTitlesAndFindsDescriptions() {
   val items=listOf(Programme("a","Époque","", "French history"),Programme("b","Vigil"),Programme("c","Vigil: behind the scenes"),Programme("d","Drama",summary="A vigil at night"))
   val index=CatalogueSearch.index(items)
