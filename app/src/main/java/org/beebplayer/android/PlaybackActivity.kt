@@ -104,22 +104,6 @@ class PlaybackActivity : ComponentActivity() {
         setContentView(root)
         captionManager = getSystemService(CAPTIONING_SERVICE) as android.view.accessibility.CaptioningManager
         captionManager.addCaptioningChangeListener(captionListener)
-        // Apply once so a manual selection survives a stream retry in the same player.
-        val preference = store.subtitleDefault()
-        val captionsEnabled = when (preference) {
-            SubtitleDefault.SYSTEM -> captionManager.isEnabled
-            SubtitleDefault.ON -> true
-            SubtitleDefault.OFF -> false
-        }
-        val language = captionManager.locale?.language ?: "en"
-        val parameters = player.trackSelectionParameters.buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !captionsEnabled)
-        if (preference == SubtitleDefault.ON && language != "en") {
-            parameters.setPreferredTextLanguages(language, "en")
-        } else if (captionsEnabled) {
-            parameters.setPreferredTextLanguage(language)
-        }
-        player.trackSelectionParameters = parameters.build()
         applyCaptionAppearance()
         // Keep the standard Media3 rewind button while retaining temporary captions on rewind.
         (view.findViewById<View>(androidx.media3.ui.R.id.exo_rew_with_amount)
@@ -170,6 +154,7 @@ class PlaybackActivity : ComponentActivity() {
         }
     }
     private fun prepare(stream: Stream) {
+        val firstStream = source == null
         playerFailure = ""
         source = stream
         val base = android.net.Uri.parse(stream.liveCaptions?.authorisationUrl ?: stream.url)
@@ -187,7 +172,9 @@ class PlaybackActivity : ComponentActivity() {
         val startPosition = if (episode == null && !(BuildConfig.DEBUG && intent.hasExtra("testStream"))) C.TIME_UNSET else resume
         player.setMediaSource(factory.createMediaSource(media), startPosition)
         player.prepare(); player.playWhenReady = true
+        val manager = getSystemService(CAPTIONING_SERVICE) as android.view.accessibility.CaptioningManager
         applyCaptionAppearance()
+        if (firstStream) applyStartingSubtitles(manager)
         extras.play.requestFocus(); extras.show()
     }
     private fun applyCaptionAppearance() {
@@ -209,6 +196,25 @@ class PlaybackActivity : ComponentActivity() {
         startActivity(android.content.Intent(this, PlaybackActivity::class.java).putExtra("episode", upcoming.json().toString()).putExtra("restart", true))
         finish()
     }
+    private fun applyStartingSubtitles(manager: android.view.accessibility.CaptioningManager) {
+        // Apply once so a manual selection survives a stream retry in the same player.
+        val preference = store.subtitleDefault()
+        val captionsEnabled = when (preference) {
+            SubtitleDefault.SYSTEM -> manager.isEnabled
+            SubtitleDefault.ON -> true
+            SubtitleDefault.OFF -> false
+        }
+        val language = manager.locale?.language ?: "en"
+        val parameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !captionsEnabled)
+        if (preference == SubtitleDefault.ON && language != "en") {
+            parameters.setPreferredTextLanguages(language, "en")
+        } else if (captionsEnabled) {
+            parameters.setPreferredTextLanguage(language)
+        }
+        player.trackSelectionParameters = parameters.build()
+    }
+
     private fun rewind() {
         if (!player.isCurrentMediaItemSeekable) { extras.show(); return }
         val previous = player.currentPosition
