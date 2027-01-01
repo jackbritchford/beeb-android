@@ -38,6 +38,8 @@ class MainActivity : ComponentActivity() {
         } else bytes?.fill(0)
     }
     private var searchQuery = ""
+    private var searchOrder = CatalogueSearch.Order.BEST_MATCH
+    private var searchUhdOnly = false
     private var searchInput: EditText? = null
     private var searchUpdate: Runnable? = null
     private val searchWorker = Executors.newSingleThreadExecutor()
@@ -336,16 +338,26 @@ class MainActivity : ComponentActivity() {
         fun render(moveFocus: Boolean = false) {
             if(searchInput!==field) return
             val query=searchQuery; val revision=++searchRevision
+            val order = searchOrder
+            val uhdOnly = searchUhdOnly
             searchTask?.cancel(true)
             searchTask=searchWorker.submit {
-                val matches=try { catalogue.search(query) } catch (_: java.util.concurrent.CancellationException) { return@submit }
+                val matches=try { catalogue.search(query, order, uhdOnly) } catch (_: java.util.concurrent.CancellationException) { return@submit }
                 main.post {
                     if(isDestroyed || searchInput!==field || revision!=searchRevision) return@post
                     results.removeAllViews()
-                    results.addView(label(if(query.isBlank()) "Find programmes by title or description" else "${matches.size} ${if(matches.size==1) "result" else "results"} for “$query”",18f,true))
+                    val message = when {
+                        query.isBlank() -> "Find programmes by title or description"
+                        uhdOnly && matches.isEmpty() -> "No 4K results for “$query”. Turn off 4K only to search all programmes."
+                        else -> "${matches.size} ${if(matches.size==1) "result" else "results"} for “$query”"
+                    }
+                    results.addView(label(message,18f,true))
                     var shown=0;lateinit var more: TextView
                     fun append() {
-                        results.removeView(more); val next=matches.drop(shown).take(if(shown==0)9 else 30);shown+=next.size
+                        results.removeView(more)
+                        val end = minOf(matches.size, shown + if (shown == 0) 9 else 30)
+                        val next = matches.subList(shown, end)
+                        shown = end
                         val previous=content;content=results
                         try { grid(next,::openShow) } finally { content=previous }
                         if(shown<matches.size)results.addView(more)
@@ -355,6 +367,27 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        val orderLabels = arrayOf("Best match", "A–Z", "Z–A")
+        fun sortLabel() = "Sort: ${orderLabels[searchOrder.ordinal]}"
+        fun filterLabel() = if (searchUhdOnly) "4K only: On" else "4K only: Off"
+        lateinit var sort: Button
+        sort = button(sortLabel()) {
+            AlertDialog.Builder(this).setTitle("Sort results")
+                .setSingleChoiceItems(orderLabels, searchOrder.ordinal) { dialog, index ->
+                    searchOrder = CatalogueSearch.Order.entries[index]
+                    sort.text = sortLabel()
+                    dialog.dismiss()
+                    render()
+                }.show()
+        }
+        pageHeader.addView(sort)
+        lateinit var filter: Button
+        filter = button(filterLabel()) {
+            searchUhdOnly = !searchUhdOnly
+            filter.text = filterLabel()
+            render()
+        }
+        pageHeader.addView(filter, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) })
         field.addTextChangedListener(object:android.text.TextWatcher {
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) { searchQuery=s.toString().take(200); searchRevision++; searchTask?.cancel(true); searchUpdate?.let(main::removeCallbacks);searchUpdate=Runnable { render() };main.postDelayed(searchUpdate!!,350) }

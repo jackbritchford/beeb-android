@@ -7,17 +7,32 @@ import java.util.concurrent.CancellationException
 
 /** Immutable pre-normalised index; called only on the search worker, never the UI thread. */
 object CatalogueSearch {
+    enum class Order { BEST_MATCH, TITLE_ASC, TITLE_DESC }
     private val marks=Regex("\\p{M}+")
     private val whitespace=Regex("\\s+")
     fun normal(s: String)=marks.replace(Normalizer.normalize(s,Normalizer.Form.NFD),"").lowercase(Locale.ROOT)
     data class Entry(val programme: Programme,val title: String,val searchable: String)
     private fun checkCancelled() { if(Thread.currentThread().isInterrupted)throw CancellationException() }
     fun index(items: List<Programme>): List<Entry> = items.map { p -> checkCancelled(); Entry(p,normal(p.title),normal(p.title+" "+p.summary)) }
-    fun search(index: List<Entry>,query: String): List<Programme> {
+    fun search(index: List<Entry>, query: String, order: Order = Order.BEST_MATCH, uhdOnly: Boolean = false): List<Programme> {
         val needle=normal(query.trim());if(needle.isEmpty())return emptyList()
         val words=needle.split(whitespace)
-        return index.filter { checkCancelled(); words.all(it.searchable::contains) }
-            .sortedWith(compareBy<Entry> { when {it.title==needle -> 0; it.title.startsWith(needle)->1;it.title.contains(needle)->2;else->3} }.thenBy {it.title})
-            .map {checkCancelled();it.programme}
+        val matches = index.filter {
+            checkCancelled()
+            (!uhdOnly || it.programme.uhd) && words.all(it.searchable::contains)
+        }
+        val comparator = when (order) {
+            Order.BEST_MATCH -> compareBy<Entry> {
+                when {
+                    it.title == needle -> 0
+                    it.title.startsWith(needle) -> 1
+                    it.title.contains(needle) -> 2
+                    else -> 3
+                }
+            }.thenBy { it.title }
+            Order.TITLE_ASC -> compareBy { it.title }
+            Order.TITLE_DESC -> compareByDescending { it.title }
+        }
+        return matches.sortedWith(comparator).map { checkCancelled(); it.programme }
     }
 }

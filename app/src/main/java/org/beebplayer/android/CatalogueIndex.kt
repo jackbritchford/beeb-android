@@ -30,7 +30,8 @@ class CatalogueIndex(context: Context, private val api: BbcApi) {
         }
         searchEntries
     }
-    fun search(query: String): List<Programme> = CatalogueSearch.search(indexed(), query)
+    fun search(query: String, order: CatalogueSearch.Order = CatalogueSearch.Order.BEST_MATCH, uhdOnly: Boolean = false) =
+        CatalogueSearch.search(indexed(), query, order, uhdOnly)
     @Synchronized fun discover(show: Programme, episodes: List<Programme>) {
         if(episodes.none { it.uhd }) return
         knownUhd.add(show.id)
