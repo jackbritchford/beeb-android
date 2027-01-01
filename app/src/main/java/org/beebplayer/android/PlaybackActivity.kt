@@ -58,6 +58,7 @@ class PlaybackActivity : ComponentActivity() {
     private var fallback = false
     private var retryDialog: AlertDialog? = null
     private var startOnResume = false
+    private var playWhenRestored = true
     private var resume = 0L
     private var temporaryUntil = -1L
     private var originalTextParameters: androidx.media3.common.TrackSelectionParameters? = null
@@ -87,6 +88,7 @@ class PlaybackActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        playWhenRestored = savedInstanceState?.getBoolean("playWhenReady", true) ?: true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         api = BbcApi(this); store = LocalStore(this)
         episode = intent.getStringExtra("episode")?.let { Programme.restore(JSONObject(it)) }
@@ -127,6 +129,9 @@ class PlaybackActivity : ComponentActivity() {
                 if (!settingTemporaryCaptions && temporaryUntil >= 0) { originalTextParameters = null; temporaryUntil = -1 }
             }
             override fun onPlayerError(error: PlaybackException) {
+                if (player.currentMediaItem != null && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                    playWhenRestored = player.playWhenReady
+                }
                 playerFailure = error.errorCodeName
                 failureDetail = (error.cause as? androidx.media3.exoplayer.ExoTimeoutException)?.let { "timeout operation ${it.timeoutOperation}" } ?: error.cause?.javaClass?.simpleName.orEmpty()
                 if (source?.uhd == true && !fallback && episode != null) { fallback = true; resume = player.currentPosition; resolve(false) }
@@ -207,8 +212,8 @@ class PlaybackActivity : ComponentActivity() {
         // Live starts at the live edge. Passing the VOD resume value (zero) seeks into the DVR window.
         val startPosition = if (episode == null && !(BuildConfig.DEBUG && intent.hasExtra("testStream"))) C.TIME_UNSET else resume
         player.setMediaSource(factory.createMediaSource(media), startPosition)
-        startOnResume = !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
-        player.playWhenReady = !startOnResume
+        startOnResume = playWhenRestored && !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        player.playWhenReady = playWhenRestored && !startOnResume
         player.prepare()
         val manager = getSystemService(CAPTIONING_SERVICE) as android.view.accessibility.CaptioningManager
         applyCaptionAppearance()
@@ -258,10 +263,20 @@ class PlaybackActivity : ComponentActivity() {
     }
     private fun restoreCaptions() { settingTemporaryCaptions = true; originalTextParameters?.let { player.trackSelectionParameters = it }; originalTextParameters = null; temporaryUntil = -1; settingTemporaryCaptions = false; extras.dismissTransientNotice() }
     private fun save() { episode?.let { store.update(it, next, player.currentPosition, player.duration) } }
-    override fun onSaveInstanceState(outState: Bundle) { outState.putLong("position", player.currentPosition); super.onSaveInstanceState(outState) }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putLong("position", player.currentPosition)
+        val active = player.currentMediaItem != null &&
+            lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        outState.putBoolean("playWhenReady", if (active) player.playWhenReady else playWhenRestored)
+    }
     override fun onPause() {
         extras.overlay?.setActive(false)
-        if (::player.isInitialized) { save(); player.pause() }
+        if (::player.isInitialized) {
+            if (player.currentMediaItem != null) playWhenRestored = player.playWhenReady
+            save()
+            player.pause()
+        }
         super.onPause()
     }
     override fun onDestroy() { alive = false; retryDialog?.dismiss(); main.removeCallbacksAndMessages(null); io.shutdownNow(); captionManager.removeCaptioningChangeListener(captionListener); extras.dispose(); player.release(); super.onDestroy() }
