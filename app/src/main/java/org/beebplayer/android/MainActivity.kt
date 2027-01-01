@@ -233,14 +233,34 @@ class MainActivity : ComponentActivity() {
         }
         val history = store.history()
         if (history.isNotEmpty()) {
-            content.addView(label("Continue Watching", 24f))
+            val headingRow = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(label("Continue Watching", 24f), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(label("Hold OK to remove a programme", 16f, true))
+            }
+            content.addView(headingRow)
             val line = LinearLayout(this)
             history.forEach { record ->
                 val target = record.target ?: record.episode
                 val view = card(target.copy(subtitle = (if (record.completed) "Up next · " else "Resume · ") + target.subtitle)) {
                     if (record.completed && record.next == null) openShow(Programme(record.episode.showId, record.episode.title)) else episode(target, record.next)
                 }
-                view.setOnLongClickListener { AlertDialog.Builder(this).setMessage("Remove ${record.episode.title} from Continue Watching?").setPositiveButton("Remove") { _, _ -> store.remove(record.episode.showId); renderHome() }.setNegativeButton("Cancel", null).show(); true }
+                view.setOnLongClickListener {
+                    AlertDialog.Builder(this).setMessage("Remove ${record.episode.title} from Continue Watching?")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Remove") { _, _ ->
+                            store.remove(record.episode.showId)
+                            val index = line.indexOfChild(view)
+                            line.removeView(view)
+                            if (line.childCount > 0) {
+                                line.getChildAt(index.coerceAtMost(line.childCount - 1)).requestFocus()
+                            } else {
+                                renderHome()
+                                tabViews["Home"]?.requestFocus()
+                            }
+                        }.show()
+                    true
+                }
                 val heading = label((record.target ?: record.episode).title, 18f).apply {
                     maxLines = 1
                     ellipsize = android.text.TextUtils.TruncateAt.END
