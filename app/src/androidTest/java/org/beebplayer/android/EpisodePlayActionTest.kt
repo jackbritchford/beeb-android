@@ -17,6 +17,50 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 class EpisodePlayActionTest {
+    @Test fun episodePanelFitsTheTvAndLeavesRoomToReadTheSynopsis() {
+        val ins = InstrumentationRegistry.getInstrumentation()
+        val intent = Intent(ins.targetContext, MainActivity::class.java).setAction(Intent.ACTION_APPLICATION_PREFERENCES)
+        val entry = Programme("testsize", "Archive programme", "An extended episode title",
+            summary = "A long description for testing the available reading space. ".repeat(60), duration = "90 min")
+        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            lateinit var dialog: Dialog
+            scenario.onActivity { activity ->
+                MainActivity::class.java.getDeclaredMethod("episode", Programme::class.java, Programme::class.java)
+                    .apply { isAccessible = true }.invoke(activity, entry, null)
+                dialog = MainActivity::class.java.getDeclaredField("episodePanel").apply { isAccessible = true }
+                    .get(activity) as Dialog
+            }
+            val deadline = SystemClock.uptimeMillis() + 5000
+            var ready = false
+            while (!ready && SystemClock.uptimeMillis() < deadline) {
+                scenario.onActivity { ready = dialog.window!!.decorView.isLaidOut && dialog.currentFocus?.hasWindowFocus() == true }
+                if (!ready) SystemClock.sleep(40)
+            }
+            assertTrue("Episode panel never finished layout", ready)
+            scenario.onActivity { activity ->
+                val bounds = android.graphics.Rect()
+                activity.window.decorView.getWindowVisibleDisplayFrame(bounds)
+                val window = dialog.window!!
+                assertTrue("Panel height ${window.attributes.height} exceeds safe height ${bounds.height()}",
+                    window.attributes.height <= bounds.height() * .95)
+                val play = dialog.currentFocus as Button
+                assertEquals("Play", play.text)
+                val playBounds = android.graphics.Rect()
+                assertTrue(play.getGlobalVisibleRect(playBounds))
+                assertEquals(play.height, playBounds.height())
+            }
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP)
+            ins.waitForIdleSync()
+            scenario.onActivity {
+                val description = dialog.currentFocus as android.widget.ScrollView
+                assertTrue("Synopsis needs a visible reading area", description.height >= 48 * it.resources.displayMetrics.density)
+                assertTrue(description.canScrollVertically(1))
+                description.fullScroll(android.view.View.FOCUS_DOWN)
+            }
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        }
+    }
+
     @Test fun remoteCanPlayResumeAndStartOver() {
         val ins = InstrumentationRegistry.getInstrumentation()
         val episode = Programme("testplay", "Playback control test")
