@@ -71,6 +71,9 @@ class LocalStore(context: Context) {
     fun remove(showId: String) = synchronized(historyLock) {
         writeHistory(history().filterNot { it.episode.showId == showId }, earlierEpisodes().filterNot { it.text("showId") == showId })
     }
+
+    fun latestEpisodesFirst() = prefs.getBoolean("latestEpisodesFirst", false)
+    fun latestEpisodesFirst(value: Boolean) { prefs.edit().putBoolean("latestEpisodesFirst", value).apply() }
     fun autoCaptions() = prefs.getBoolean("captionsOnRewind", true)
     fun autoCaptions(value: Boolean) { prefs.edit().putBoolean("captionsOnRewind", value).apply() }
 }
