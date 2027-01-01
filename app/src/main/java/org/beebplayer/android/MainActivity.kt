@@ -452,7 +452,7 @@ class MainActivity : ComponentActivity() {
         val header = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; id=View.generateViewId() }
         header.addView(label(p.title, 14f, true).apply { setTextColor(pink); letterSpacing = .08f; maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END })
         header.addView(label(p.subtitle.ifEmpty { p.title }, 24f).apply { maxLines = 2; ellipsize=android.text.TextUtils.TruncateAt.END; setTypeface(null, Typeface.BOLD) })
-        val date = runCatching { java.time.LocalDate.parse(p.date.take(10)).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.UK)) }.getOrDefault(p.date.take(10))
+        val date = store.episodeDates().describe(p, resources.configuration.locales[0])
         val meta = listOf(p.duration, date, if (p.uhd) { if (p.hdr) "4K HDR available" else "4K available" } else "").filter { it.isNotBlank() }.joinToString("   ·   ")
         header.addView(label(meta, 13f, true).apply { maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END })
         info.addView(header,RelativeLayout.LayoutParams(-1,-2).apply { addRule(RelativeLayout.ALIGN_PARENT_TOP) })
@@ -567,6 +567,18 @@ class MainActivity : ComponentActivity() {
             } }
         })
         if (api.vault.configured()) content.addView(discoveryText("Forget UHD identity") { AlertDialog.Builder(this).setMessage("Remove UHD setup from this app?").setPositiveButton("Forget") { _, _ -> api.vault.forget(); settings() }.setNegativeButton("Cancel", null).show() })
+        lateinit var dates: TextView
+        fun datesLabel() = "Episode dates: ${store.episodeDates().label}"
+        dates = discoveryText(datesLabel()) {
+            val choices = EpisodeDates.entries
+            AlertDialog.Builder(this).setTitle("Dates in episode details")
+                .setSingleChoiceItems(choices.map { it.label }.toTypedArray(), store.episodeDates().ordinal) { dialog, index ->
+                    store.episodeDates(choices[index])
+                    dates.text = datesLabel()
+                    dialog.dismiss()
+                }.show()
+        }
+        content.addView(dates)
         content.addView(label("TV home", 22f))
         content.addView(discoveryText("Add live-channel cards to TV home") {
             val busy = Toast.makeText(this, "Updating live-channel cards…", Toast.LENGTH_SHORT); busy.show()
