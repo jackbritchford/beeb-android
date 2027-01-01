@@ -13,6 +13,55 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class BrowseCatalogueTest {
+    @Test fun filmAndUhdFiltersCombineAcrossPagesWithRemoteNavigation() {
+        val ins = InstrumentationRegistry.getInstrumentation()
+        val context = ins.targetContext
+        val intent = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_APPLICATION_PREFERENCES)
+        val films = (1..32).map { number ->
+            Programme("film$number", "Film $number", uhd = number > 1, genres = setOf("films"))
+        }
+        val sport = Programme("sport", "Match", uhd = true, genres = setOf("sport"))
+        androidx.test.core.app.ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            fun focus(label: String, select: Boolean = false) {
+                val deadline = SystemClock.uptimeMillis() + 8000
+                fun descendants(view: View): Sequence<View> = sequence {
+                    yield(view)
+                    if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(descendants(view.getChildAt(index)))
+                }
+                do {
+                    var found = false
+                    scenario.onActivity { activity ->
+                        val view = descendants(activity.window.decorView).filterIsInstance<TextView>()
+                            .firstOrNull { it.isShown && it.isLaidOut && it.text.toString() == label }
+                        found = activity.hasWindowFocus() && view != null && (!select || view.requestFocus())
+                    }
+                    if (found) {
+                        if (select) ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+                        return
+                    }
+                    SystemClock.sleep(40)
+                } while (SystemClock.uptimeMillis() < deadline)
+                fail("Missing catalogue item: $label")
+            }
+            scenario.onActivity { it.showProgrammeCatalogue(films + sport, false, false) }
+            focus("Genre: All", true)
+            val deadline = SystemClock.uptimeMillis() + 5000
+            while (ins.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("All genres")?.isEmpty() != false) {
+                if (SystemClock.uptimeMillis() >= deadline) fail("Genre picker did not open")
+                SystemClock.sleep(40)
+            }
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+            focus("Genre: Films")
+            focus("32 programmes · Page 1 of 2")
+            focus("4K only: Off", true)
+            focus("31 programmes · Page 1 of 2")
+            focus("Next ›", true)
+            focus("31 programmes · Page 2 of 2")
+            focus("Film 32")
+        }
+    }
+
     @Test fun sortAndFilterApplyAcrossPagesAndBackRestoresTheSelectedCard() {
         val ins = InstrumentationRegistry.getInstrumentation()
         val context = ins.targetContext
