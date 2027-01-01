@@ -9,6 +9,10 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
@@ -17,6 +21,34 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class ProgrammeLoadingTest {
+    @Test fun programmeFailuresKeepTheirCauseAndOnlyMissingSeriesUseEpisodeLookup() {
+        val api = BbcApi(InstrumentationRegistry.getInstrumentation().targetContext)
+        val show = Programme("b0000001", "Fixture")
+        val paths = mutableListOf<String>()
+        var status = 404
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val path = chain.request().url.encodedPath
+            paths.add(path)
+            val programme = path.contains("/programmes/")
+            if (programme && status == 0) throw IOException("Fixture offline")
+            val body = if (programme) "{}" else
+                """{"episodes":[{"id":"b0000001","title":"Standalone","versions":[{"id":"m0000001"}]}]}"""
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(if (programme) status else 200).message("Fixture").body(body.toResponseBody()).build()
+        }.build()
+        BbcApi::class.java.getDeclaredField("http").apply { isAccessible = true }.set(api, client)
+        assertEquals("Standalone", api.episodes(show).single().title)
+        assertEquals(listOf("/ibl/v1/programmes/b0000001/episodes", "/ibl/v1/episodes/b0000001"), paths)
+        for (failure in listOf(429, 503, 403, 0)) {
+            status = failure
+            paths.clear()
+            val error = runCatching { api.episodes(show) }.exceptionOrNull()
+            val expected = if (status == 0) "Fixture offline" else "HTTP $status"
+            assertTrue("Expected $expected, got $error after $paths", error?.message?.contains(expected) == true)
+            assertEquals(listOf("/ibl/v1/programmes/b0000001/episodes"), paths)
+        }
+    }
+
     @Test fun bookmarkIsUsableBeforeLookupCompletesAndSurvivesRetry() {
         val ins = InstrumentationRegistry.getInstrumentation()
         val context = ins.targetContext

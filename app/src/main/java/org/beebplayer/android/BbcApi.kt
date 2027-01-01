@@ -14,13 +14,16 @@ import java.util.concurrent.TimeUnit
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class BbcApi(private val context: Context) {
+    private class ServiceHttpException(val status: Int) :
+        IllegalStateException("BBC returned HTTP $status. Content or network access may be restricted.")
+
     val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build()
     val vault = IdentityVault(context)
     fun get(url: String, client: OkHttpClient = http): String {
         if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("Request cancelled")
         require(url.startsWith("https://"))
         client.newCall(Request.Builder().url(url).build()).execute().use { response ->
-            check(response.isSuccessful) { "BBC returned HTTP ${response.code}. Content or network access may be restricted." }
+            if (!response.isSuccessful) throw ServiceHttpException(response.code)
             return response.body?.string() ?: error("Empty service response")
         }
     }
@@ -56,7 +59,10 @@ class BbcApi(private val context: Context) {
         val result = linkedMapOf<String, Programme>(); val seen = mutableSetOf<String>(); var page = 1
         while (page <= 200) {
             val body = try { json("https://ibl.api.bbc.co.uk/ibl/v1/programmes/${Parsing.pid(show.id)}/episodes?page=$page&per_page=200").getJSONObject("programme_episodes") }
-            catch (e: Exception) { if (page == 1) return listOf(episode(show.id)); throw e }
+            catch (error: ServiceHttpException) {
+                if (page == 1 && error.status == 404) return listOf(episode(show.id))
+                throw error
+            }
             check(body.optInt("page") == page && body.optInt("per_page") > 0) { "Unexpected episode pagination" }
             val newIds = body.list("elements").map { it.text("id") }.filter { seen.add(it) }
             val additions = body.list("elements").filter { PlaybackVersions.available(it).isNotEmpty() }.map(Programme::episode).filterNot { it.id in result }
