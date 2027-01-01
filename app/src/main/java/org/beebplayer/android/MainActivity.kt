@@ -7,7 +7,6 @@ import androidx.activity.OnBackPressedCallback
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -158,7 +157,7 @@ class MainActivity : ComponentActivity() {
         val id = reset(title); val spinner = label("Loading…", 18f, true); content.addView(spinner)
         io.execute { val result = runCatching(task); main.post { if (generation == id && !isDestroyed) { content.removeView(spinner); result.fold(done) { error -> content.addView(label(error.message ?: "Unable to load", 19f, true)); content.addView(button("Retry") { load(title, task, done) }) } } } }
     }
-    private fun image(url: String, height: Int) = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF24212A.toInt()); layoutParams = LinearLayout.LayoutParams(-1, dp(height)); contentDescription = null; if (url.isNotEmpty()) Images.load(api, url, this) }
+    private fun image(url: String, height: Int) = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF24212A.toInt()); layoutParams = LinearLayout.LayoutParams(-1, dp(height)); contentDescription = null; if (url.isNotEmpty()) Images.load(url, this) }
     private fun card(p: Programme, action: () -> Unit): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(4), dp(4), dp(4))
         isFocusable = true; isFocusableInTouchMode = true; contentDescription = p.title + " " + p.subtitle
@@ -214,7 +213,7 @@ class MainActivity : ComponentActivity() {
                 panel.contentDescription = "${f.headline}. Featured ${featureIndex + 1} of ${feed.features.size}. Use left and right to browse."
                 counter.text = "FEATURED  ·  ${featureIndex + 1} / ${feed.features.size}"
                 headline.text = f.headline; summary.text = f.summary
-                Images.load(api, f.image, art)
+                Images.load(f.image, art)
             }
             panel.setOnFocusChangeListener { _, focused ->
                 panel.foreground = if (focused) GradientDrawable().apply { setColor(Color.TRANSPARENT); setStroke(dp(3), pink) } else null
@@ -588,10 +587,14 @@ class MainActivity : ComponentActivity() {
 private object Images {
     private val executor = Executors.newFixedThreadPool(4)
     private val memory = object : LruCache<String, Bitmap>(32 * 1024) { override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024 }
-    fun load(api: BbcApi, url: String, target: ImageView) {
+    private var artwork: ArtworkCache? = null
+    @Synchronized private fun disk(context: android.content.Context): ArtworkCache =
+        artwork ?: ArtworkCache(context.cacheDir.resolve("programme-artwork")).also { artwork = it }
+
+    fun load(url: String, target: ImageView) {
         target.tag = url; memory.get(url)?.let { target.setImageBitmap(it); return }
         executor.execute {
-            val bitmap = runCatching { api.http.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r -> if (!r.isSuccessful) null else r.body?.byteStream()?.use(BitmapFactory::decodeStream) } }.getOrNull()
+            val bitmap = runCatching { disk(target.context.applicationContext).bitmap(url) }.getOrNull()
             if (bitmap != null) { memory.put(url, bitmap); target.post { if (target.tag == url) target.setImageBitmap(bitmap) } }
         }
     }
