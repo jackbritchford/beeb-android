@@ -15,6 +15,17 @@ class ParsingTest {
         assertFalse(Programme.episode(first).hdr)
         assertEquals(Programme.episode(first), Programme.restore(Programme.episode(first).json()))
     }
+    @Test fun programmeGenresRoundTripAndLegacyCataloguesRemainReadable() {
+        val row = JSONObject().put("id", "m0000001").put("title", "An example")
+            .put("categories", JSONArray(listOf("comedy-sitcoms", "comedy", "films", "northern-ireland", "films")))
+        val parsed = Programme.show(row)
+        assertEquals(setOf("comedy", "films"), parsed.genres)
+        assertEquals(parsed, Programme.restore(parsed.json()))
+        row.remove("categories")
+        assertTrue(Programme.restore(row).genres.isEmpty())
+        assertTrue(Programme.show(row.put("programme_type", "self-contained")).genres.isEmpty())
+    }
+
     @Test fun bannerAvoidsLogosAndHandlesQuotedBraces() {
         val episode = JSONObject("""{"id":"m0000001","tleo":{"id":"m0000011"},"title":{"default":"Example } title"},"synopsis":{"small":"A \\\"quoted\\\" story"},"image":{"promotional":"https://example.org/{recipe}/plain.jpg","promotionalWithLogo":"https://example.org/logo.jpg"}}""")
         val state = JSONObject().put("bundles", JSONArray().put(JSONObject().put("id", "editorial").put("title", JSONObject().put("default", "New")).put("entities", JSONArray().put(JSONObject().put("episode", episode)))))

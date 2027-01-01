@@ -18,6 +18,10 @@ class CatalogueIndex(context: Context, private val api: BbcApi) {
     private val knownUhd = seed.list("shows").filter { it.optBoolean("uhd") }.map { it.text("id") }.toMutableSet()
     init { knownUhd.addAll(items.filter { it.uhd }.map { it.id }) }
     fun needsRefresh() = System.currentTimeMillis()-updated > 24*60*60_000L
+    fun byTitle(): List<Programme> = indexed().sortedWith(
+        compareBy<CatalogueSearch.Entry> { it.title }.thenBy { it.programme.id }
+    ).map { it.programme }
+
     fun allUhd() = items.filter { it.uhd }.sortedBy { normal(it.title) }
     @Volatile private var searchSource: List<Programme>? = null
     @Volatile private var searchEntries = emptyList<CatalogueSearch.Entry>()
@@ -34,7 +38,8 @@ class CatalogueIndex(context: Context, private val api: BbcApi) {
     @Synchronized fun discover(show: Programme, episodes: List<Programme>) {
         if(episodes.none { it.uhd }) return
         knownUhd.add(show.id)
-        val p=show.copy(uhd=true,hdr=episodes.any { it.hdr })
+        val genres = show.genres.ifEmpty { items.firstOrNull { it.id == show.id }?.genres.orEmpty() }
+        val p=show.copy(uhd=true,hdr=episodes.any { it.hdr },genres=genres)
         items=items.filterNot { it.id==p.id }+p
         save(items,updated)
     }

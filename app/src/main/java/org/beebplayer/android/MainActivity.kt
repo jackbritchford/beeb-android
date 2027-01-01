@@ -4,6 +4,7 @@ package org.beebplayer.android
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.core.view.doOnLayout
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
@@ -263,6 +264,10 @@ class MainActivity : ComponentActivity() {
         returnScreen = { browse() }; reset("Browse")
         content.addView(label("Discover",22f))
         content.addView(discoveryText("4K UHD   ›") { uhdCatalogue() },LinearLayout.LayoutParams(-1,dp(58)))
+        content.addView(discoveryText("All programmes   ›") {
+            backStack.add { browse() }
+            programmeCatalogue()
+        }, LinearLayout.LayoutParams(-1, dp(58)))
         content.addView(label("Categories",22f))
         val categoriesHost=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         content.addView(categoriesHost)
@@ -279,6 +284,70 @@ class MainActivity : ComponentActivity() {
             }; repeat(3-group.size) { row.addView(View(this),LinearLayout.LayoutParams(0,1,1f)) }; categoriesHost.addView(row) }
         },{ categoriesHost.addView(label("Categories unavailable. A–Z and 4K UHD are still available.",16f,true)) }) } }
     }
+    private fun programmeCatalogue(descending: Boolean = false, uhdOnly: Boolean = false, focusGenre: Boolean = false) {
+        load("All programmes", { catalogue.byTitle() }) { showProgrammeCatalogue(it, descending, uhdOnly, focusGenre) }
+    }
+
+    internal fun showProgrammeCatalogue(programmes: List<Programme>, initialDescending: Boolean, initialUhd: Boolean, focusGenre: Boolean = false) {
+        var descending = initialDescending
+        var uhdOnly = initialUhd
+        var genre: String? = null
+        val available = programmes.flatMapTo(mutableSetOf()) { it.genres }
+        val choices = CatalogueGenres.labels.keys.filter { it in available }
+        fun render(page: Int, focusIndex: Int) {
+            reset("All programmes")
+            val filtered = programmes.filter { (!uhdOnly || it.uhd) && (genre == null || genre in it.genres) }
+            val ordered = if (descending) filtered.asReversed() else filtered
+            val pageSize = 30
+            val pages = maxOf(1, (ordered.size + pageSize - 1) / pageSize)
+            val controls = LinearLayout(this)
+            controls.addView(button(if (descending) "Title Z–A" else "Title A–Z") {
+                descending = !descending
+                render(0, 0)
+            })
+            controls.addView(button(if (uhdOnly) "4K only: On" else "4K only: Off") {
+                uhdOnly = !uhdOnly
+                render(0, 1)
+            })
+            val status = label("", 16f, true)
+            val genreLabel = if (choices.isEmpty()) "Load genres" else "Genre: ${CatalogueGenres.labels[genre] ?: "All"}"
+            controls.addView(button(genreLabel) {
+                if (choices.isEmpty()) {
+                    if (status.parent == null) content.addView(status, content.indexOfChild(controls) + 1)
+                    refreshCatalogue(status, true) { programmeCatalogue(descending, uhdOnly, focusGenre = true) }
+                } else {
+                    val ids = listOf<String?>(null) + choices
+                    val labels = ids.map { CatalogueGenres.labels[it] ?: "All genres" }.toTypedArray()
+                    AlertDialog.Builder(this).setTitle("Programme genre")
+                        .setSingleChoiceItems(labels, ids.indexOf(genre)) { dialog, index ->
+                            genre = ids[index]
+                            dialog.dismiss()
+                            render(0, 2)
+                        }.show()
+                }
+            })
+            content.addView(controls)
+            content.addView(label("${ordered.size} programmes · Page ${page + 1} of $pages", 16f, true))
+            grid(ordered.drop(page * pageSize).take(pageSize)) { show ->
+                val selected = content.getFocusables(View.FOCUS_FORWARD).indexOf(currentFocus)
+                returnScreen = { render(page, selected) }
+                openShow(show)
+            }
+            val paging = LinearLayout(this)
+            if (page > 0) paging.addView(button("‹ Previous") { render(page - 1, 3) })
+            if (page + 1 < pages) paging.addView(button("Next ›") { render(page + 1, 3) })
+            content.addView(paging)
+            returnScreen = { render(page, focusIndex) }
+            val screen = generation
+            content.doOnLayout { layout ->
+                if (generation == screen) {
+                    layout.getFocusables(View.FOCUS_FORWARD).getOrNull(focusIndex)?.requestFocus()
+                }
+            }
+        }
+        render(0, if (focusGenre) 2 else 0)
+    }
+
     private fun uhdCatalogue() {
         if(backStack.isEmpty()) backStack.add { browse() }
         returnScreen={ uhdCatalogue() }; reset("4K UHD")
