@@ -80,6 +80,32 @@ internal fun checkHlsStatistics(activity: PlaybackActivity) {
 @RunWith(AndroidJUnit4::class)
 @OptIn(UnstableApi::class)
 class PlaybackNavigationDeviceTest {
+    @Test fun pendingStreamSavesRequestedResumeOrRestartPosition() {
+        val episode = Programme("resume-test", "Resume test")
+        val store = LocalStore(ins.targetContext)
+        val intent = Intent(ins.targetContext, PlaybackActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("testNoPlayback", true)
+            .putExtra("episode", episode.json().toString())
+            .putExtra("next", Programme("next-test", "Next test").json().toString())
+        store.update(episode, null, 42_000, 600_000)
+        try {
+            for (restart in listOf(false, true)) {
+                val activity = ins.startActivitySync(intent.putExtra("restart", restart)) as PlaybackActivity
+                try {
+                    val state = android.os.Bundle()
+                    ins.runOnMainSync { ins.callActivityOnSaveInstanceState(activity, state) }
+                    assertEquals(if (restart) 0L else 42_000L, state.getLong("position", -1L))
+                } finally {
+                    ins.runOnMainSync { activity.finish() }
+                    ins.waitForIdleSync()
+                }
+            }
+        } finally {
+            store.remove(episode.showId)
+        }
+    }
+
     private fun assertReceivedStreamTitle() {
         // The accessibility window can lag behind the dialogue's focus event.
         val automation = ins.uiAutomation

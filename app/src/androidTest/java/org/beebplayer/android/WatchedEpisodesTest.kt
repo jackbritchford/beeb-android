@@ -23,12 +23,15 @@ class WatchedEpisodesTest {
         val prefs = context.getSharedPreferences("BeebLocal", 0)
         val previous = prefs.getStringSet("watchedEpisodes", null)?.toSet()
         val history = prefs.getString("history", null)
+        val earlier = prefs.getString("earlierEpisodePositions", null)
         val first = Programme("m0000001", "Fixture", "Episode one", showId = "b0000001")
         val second = first.copy(id = "m0000002", subtitle = "Episode two")
         val store = LocalStore(context)
         try {
-            prefs.edit().remove("history").putStringSet("watchedEpisodes", setOf(first.id)).apply()
+            prefs.edit().remove("history").remove("earlierEpisodePositions")
+                .putStringSet("watchedEpisodes", setOf(first.id)).apply()
             store.update(second, null, 23000, 120000)
+            store.update(first, second, 16000, 120000)
             val intent = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_APPLICATION_PREFERENCES)
             ActivityScenario.launch<MainActivity>(intent).use { screen ->
                 screen.onActivity { it.episodeGrid(listOf(first, second)) { fail("Long press opened playback") } }
@@ -71,6 +74,7 @@ class WatchedEpisodesTest {
                         ready
                     }
                     assertEquals(expected, LocalStore(context).watchedEpisodes())
+                    assertEquals(16000L, store.resume(first))
                     assertEquals(23000L, store.resume(second))
                 }
                 choose("Cancel", setOf(first.id))
@@ -78,7 +82,8 @@ class WatchedEpisodesTest {
                 choose("Mark as unwatched", setOf(first.id))
             }
         } finally {
-            prefs.edit().putString("history", history).putStringSet("watchedEpisodes", previous).apply()
+            prefs.edit().putString("history", history).putString("earlierEpisodePositions", earlier)
+                .putStringSet("watchedEpisodes", previous).apply()
         }
     }
 
@@ -102,6 +107,7 @@ class WatchedEpisodesTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences("BeebLocal", 0)
         val oldHistory = prefs.getString("history", null)
+        val oldEarlier = prefs.getString("earlierEpisodePositions", null)
         val oldMarks = prefs.getStringSet("watchedEpisodes", null)?.toSet()
         val store = LocalStore(context)
         val first = Programme("m0000001", "Fixture", "Episode one", showId = "b0000001")
@@ -133,7 +139,8 @@ class WatchedEpisodesTest {
             assertTrue(LocalStore(context).watchedEpisodes().isEmpty())
             assertEquals(10000L, store.resume(second))
         } finally {
-            prefs.edit().putString("history", oldHistory).putStringSet("watchedEpisodes", oldMarks).apply()
+            prefs.edit().putString("history", oldHistory).putString("earlierEpisodePositions", oldEarlier)
+                .putStringSet("watchedEpisodes", oldMarks).apply()
         }
     }
 }
