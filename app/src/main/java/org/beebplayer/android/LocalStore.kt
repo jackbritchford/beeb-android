@@ -6,7 +6,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class Progress(val episode: Programme, val next: Programme?, val position: Long, val duration: Long, val completed: Boolean, val updated: Long) {
-    val target get() = if (completed) next else episode
+    // Older Continue Watching launches could save the playing episode as its own successor.
+    private val successor get() = next?.takeUnless { it.id == episode.id }
+    val target get() = if (completed) successor else episode
+    val nextAfterTarget get() = if (completed) null else successor
     fun json() = JSONObject().put("episode", episode.json()).put("next", next?.json()).put("position", position).put("duration", duration).put("completed", completed).put("updated", updated)
 }
 class LocalStore(context: Context) {
