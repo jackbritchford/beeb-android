@@ -27,6 +27,7 @@ class ArtworkCacheTest {
         server.start()
         val cached = server.url("/artwork.png").toString()
         val transient = server.url("/transient.png").toString()
+        val withdrawn = server.url("/withdrawn.png").toString()
         val png = Buffer()
         Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color.MAGENTA)
@@ -36,12 +37,22 @@ class ArtworkCacheTest {
         fun builder() = OkHttpClient.Builder().sslSocketFactory(clientTls.sslSocketFactory(), clientTls.trustManager)
         try {
             try {
-                for (policy in listOf("max-age=0", "no-store")) {
+                for (policy in listOf("max-age=0", "no-store", "max-age=0")) {
                     server.enqueue(MockResponse().setHeader("Content-Type", "image/png").setHeader("Cache-Control", policy).setBody(png.clone()))
                 }
                 ArtworkCache(directory, builder()).use { cache ->
                     assertEquals(Color.MAGENTA, cache.bitmap(cached)?.getPixel(0, 0))
                     assertEquals(Color.MAGENTA, cache.bitmap(transient)?.getPixel(0, 0))
+                    assertEquals(Color.MAGENTA, cache.bitmap(withdrawn)?.getPixel(0, 0))
+                    for (code in listOf(503, 429)) {
+                        server.enqueue(MockResponse().setResponseCode(code).setHeader("Retry-After", "30"))
+                        assertEquals("HTTP $code should reuse the stored artwork", Color.MAGENTA, cache.bitmap(cached)?.getPixel(0, 0))
+                    }
+                    server.enqueue(MockResponse().setResponseCode(503))
+                    assertNull(cache.bitmap(transient))
+                    server.enqueue(MockResponse().setResponseCode(403))
+                    assertNull(cache.bitmap(withdrawn))
+                    assertEquals(7, server.requestCount)
                 }
             } finally {
                 server.shutdown()

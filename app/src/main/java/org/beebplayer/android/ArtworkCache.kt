@@ -7,6 +7,7 @@ import okhttp3.Cache
 import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -18,16 +19,21 @@ internal class ArtworkCache(directory: File, builder: OkHttpClient.Builder = OkH
 
     fun bitmap(url: String): Bitmap? {
         val request = Request.Builder().url(url).build()
-        return try {
-            fetch(request)
+        try {
+            client.newCall(request).execute().use { response ->
+                if (response.isSuccessful) return response.bitmap()
+                if (response.code != 429 && response.code !in 500..599) return null
+            }
         } catch (_: IOException) {
-            fetch(request.newBuilder().cacheControl(CacheControl.FORCE_CACHE).build())
+            // Treat a network interruption like temporary image-service unavailability.
+        }
+        val saved = request.newBuilder().cacheControl(CacheControl.FORCE_CACHE).build()
+        return client.newCall(saved).execute().use { response ->
+            if (response.isSuccessful) response.bitmap() else null
         }
     }
 
-    private fun fetch(request: Request): Bitmap? = client.newCall(request).execute().use { response ->
-        if (response.isSuccessful) response.body?.byteStream()?.use(BitmapFactory::decodeStream) else null
-    }
+    private fun Response.bitmap(): Bitmap? = body?.byteStream()?.use(BitmapFactory::decodeStream)
 
     override fun close() = cache.close()
 }
