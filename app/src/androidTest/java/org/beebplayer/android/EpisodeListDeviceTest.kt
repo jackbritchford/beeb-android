@@ -97,8 +97,34 @@ class EpisodeListDeviceTest {
                 awaitScreen("Page two lost focus in the grouped layout") {
                     it.currentFocus?.contentDescription == "Series fixture Series 1: Episode 31"
                 }
+                fun reopenFromSaved() {
+                    ins.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    awaitScreen("Return to Saved") { activity ->
+                        views(activity.window.decorView).any { it.contentDescription?.toString()?.trim() == show.title }
+                    }
+                    select(show.title)
+                }
+                reopenFromSaved()
+                awaitScreen("Reopening a programme lost its grouped page") {
+                    it.currentFocus?.contentDescription == "Series fixture Series 1: Episode 31"
+                }
                 select("Series 2")
                 awaitScreen("Second series missing") { cards(it).size == 2 }
+                select("Series fixture Series 2: Episode 2")
+                val deadline = SystemClock.uptimeMillis() + 3000
+                while (SystemClock.uptimeMillis() < deadline) {
+                    var dialog = false
+                    scenario.onActivity { dialog = !it.hasWindowFocus() }
+                    if (dialog) break
+                    SystemClock.sleep(40)
+                }
+                ins.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                awaitScreen("Close episode details") { cards(it).size == 2 }
+                reopenFromSaved()
+                awaitScreen("Reopening lost the second series or focused episode") {
+                    it.currentFocus?.contentDescription == "Series fixture Series 2: Episode 2" &&
+                        views(it.window.decorView).single { view -> view.tag == "Series 2" }.isSelected
+                }
                 select("Settings")
                 select("Grouped by series")
                 assertTrue(LocalStore(context).latestEpisodesFirst())
@@ -109,6 +135,10 @@ class EpisodeListDeviceTest {
                 }
                 select("More episodes ›")
                 awaitScreen("Flat page two lost focus or release order") {
+                    cards(it).size == 3 && it.currentFocus?.contentDescription == "Series fixture Series 1: Episode 3"
+                }
+                reopenFromSaved()
+                awaitScreen("Reopening lost the flat page") {
                     cards(it).size == 3 && it.currentFocus?.contentDescription == "Series fixture Series 1: Episode 3"
                 }
             }

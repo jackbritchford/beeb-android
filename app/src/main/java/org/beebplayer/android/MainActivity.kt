@@ -378,6 +378,9 @@ class MainActivity : ComponentActivity() {
             grid(result.shows, ::openShow)
         }
     }
+    // Keep a separate browsing position for each programme and layout during this session.
+    private val episodeSelections = android.util.LruCache<Pair<String, Boolean>, String>(40)
+
     private fun openShow(show: Programme) {
         val previousScreen = returnScreen
         backStack.add(previousScreen)
@@ -403,12 +406,17 @@ class MainActivity : ComponentActivity() {
             pageHeader.addView(bookmark, LinearLayout.LayoutParams(dp(48), dp(48)))
             if (episodes.isEmpty()) content.addView(label("No episodes available.", 20f))
             val episodeHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            val groups = episodeGroups(episodes, store.latestEpisodesFirst())
-            fun showSeries(items: List<Programme>, page: Int = 1, focusFirst: Boolean = false) {
+            val latestFirst = store.latestEpisodesFirst()
+            val groups = episodeGroups(episodes, latestFirst)
+            val key = show.id to latestFirst
+            val previousId = episodeSelections.get(key)
+            val initial = groups.entries.firstOrNull { group -> group.value.any { it.id == previousId } }
+                ?: groups.entries.firstOrNull()
+            fun showSeries(items: List<Programme>, page: Int = 1, focusIndex: Int? = null) {
                 episodeHost.removeAllViews()
                 fun pager() = LinearLayout(this).apply {
-                    if (page > 1) addView(button("‹ Previous episodes") { showSeries(items, page - 1, true) })
-                    if (page * 30 < items.size) addView(button("More episodes ›") { showSeries(items, page + 1, true) })
+                    if (page > 1) addView(button("‹ Previous episodes") { showSeries(items, page - 1, 0) })
+                    if (page * 30 < items.size) addView(button("More episodes ›") { showSeries(items, page + 1, 0) })
                 }
                 val start = (page - 1) * 30
                 val window = items.subList(start, minOf(start + 30, items.size))
@@ -423,19 +431,30 @@ class MainActivity : ComponentActivity() {
                 } finally {
                     content = previous
                 }
-                val first = episodeHost.getFocusables(View.FOCUS_FORWARD).firstOrNull()
+                val cards = episodeHost.getFocusables(View.FOCUS_FORWARD)
+                cards.forEachIndexed { index, card ->
+                    val appearance = card.onFocusChangeListener
+                    val episodeId = window[index].id
+                    card.setOnFocusChangeListener { view, focused ->
+                        if (focused) episodeSelections.put(key, episodeId)
+                        appearance?.onFocusChange(view, focused)
+                    }
+                }
                 if (items.size > 30) {
                     episodeHost.addView(pager(), 0)
                     episodeHost.addView(pager())
                 }
-                if (focusFirst) first?.doOnLayout { if (it.isAttachedToWindow) it.requestFocus() }
+                if (focusIndex != null) cards.getOrNull(focusIndex)?.doOnLayout {
+                    if (it.isAttachedToWindow) it.requestFocus()
+                }
             }
             if (groups.size > 1) {
                 val line = LinearLayout(this).apply { setPadding(0, dp(8), 0, dp(12)) }
-                var selected = groups.keys.first()
+                var selected = requireNotNull(initial).key
                 fun updateSeries() {
                     for (i in 0 until line.childCount) (line.getChildAt(i) as TextView).apply {
                         val active = tag == selected
+                        isSelected = active
                         setTextColor(if (active) ink else if (hasFocus()) Color.WHITE else 0xFFB6B2C0.toInt())
                         background = GradientDrawable().apply { cornerRadius = dp(24).toFloat(); setColor(if (active) Color.WHITE else if (hasFocus()) 0xFF393640.toInt() else Color.TRANSPARENT) }
                     }
@@ -445,14 +464,30 @@ class MainActivity : ComponentActivity() {
                         tag = title; text = if (title == "Episodes") "Specials" else title; textSize = 17f; gravity = Gravity.CENTER; isFocusable = true
                         setPadding(dp(22), dp(10), dp(22), dp(10))
                         setOnFocusChangeListener { _, _ -> updateSeries() }
-                        setOnClickListener { selected = title; updateSeries(); showSeries(items) }
+                        setOnClickListener {
+                            selected = title
+                            episodeSelections.put(key, items.first().id)
+                            updateSeries()
+                            showSeries(items)
+                        }
                     }
                     line.addView(tab, LinearLayout.LayoutParams(-2, dp(44)).apply { marginEnd = dp(10) })
                 }
                 updateSeries()
-                content.addView(HorizontalScrollView(this).apply { addView(line) })
+                content.addView(HorizontalScrollView(this).apply {
+                    addView(line)
+                    doOnLayout {
+                        val tab = line.findViewWithTag<View>(selected)
+                        scrollTo((tab.left + tab.right - width) / 2, 0)
+                    }
+                })
             }
-            content.addView(episodeHost); groups.values.firstOrNull()?.let { showSeries(it) }
+            content.addView(episodeHost)
+            if (initial != null) {
+                val index = initial.value.indexOfFirst { it.id == previousId }
+                if (index >= 0) showSeries(initial.value, index / 30 + 1, index % 30)
+                else showSeries(initial.value)
+            }
         }
     }
     private fun episode(p: Programme, next: Programme?) {
