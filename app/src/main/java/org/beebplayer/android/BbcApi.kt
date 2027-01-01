@@ -72,7 +72,7 @@ class BbcApi(private val context: Context) {
         return PlaybackVersions.episode(get("https://ibl.api.bbc.co.uk/ibl/v1/episodes/$pid"),pid)
     }
     fun channels(): List<Channel> {
-        val region = LocalStore(context).bbcOneRegion()
+        val region = LocalStore(context).liveTvRegion()
         return json("https://ibl.api.bbc.co.uk/ibl/v1/channels").list("channels")
             .filter { it.optBoolean("has_schedule") }
             .map { region.channel(Channel(it.text("id"), it.text("title"))) }

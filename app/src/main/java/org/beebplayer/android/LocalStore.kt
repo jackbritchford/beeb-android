@@ -11,8 +11,8 @@ data class Progress(val episode: Programme, val next: Programme?, val position: 
 }
 class LocalStore(context: Context) {
     private val prefs = context.getSharedPreferences("BeebLocal", Context.MODE_PRIVATE)
-    internal fun bbcOneRegion() = BbcOneRegion.fromService(prefs.getString("bbcOneRegion", null))
-    internal fun bbcOneRegion(region: BbcOneRegion) {
+    internal fun liveTvRegion() = LiveTvRegion.fromService(prefs.getString("bbcOneRegion", null))
+    internal fun liveTvRegion(region: LiveTvRegion) {
         prefs.edit().putString("bbcOneRegion", region.service).apply()
     }
 
