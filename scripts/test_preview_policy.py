@@ -58,3 +58,14 @@ class PreviewPolicyTest(unittest.TestCase):
         self.run["head_branch"] = "main"
         with self.assertRaises(ValueError):
             policy.authorize(self.repo, self.run, None, ["42"], "b"*40, self.run["conclusion"])
+
+    def test_signer_can_publish_before_source_job_finishes(self):
+        steps = [{"name": name, "conclusion": "success"} for name in (
+            "Build and verify debug variant", "Verify APK for signing", "Transfer verified APK to isolated signer")]
+        job = {"status": "in_progress", "steps": steps}
+        self.assertTrue(policy.verified_input_ready(job))
+        steps[-1]["conclusion"] = None
+        self.assertFalse(policy.verified_input_ready(job))
+        steps[0]["conclusion"] = "failure"
+        with self.assertRaises(ValueError):
+            policy.verified_input_ready(job)

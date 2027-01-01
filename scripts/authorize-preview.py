@@ -36,6 +36,15 @@ def authorize(repo, run, pr, allowed, merge, build_result):
     require(run["actor"]["id"] == run["triggering_actor"]["id"])
 
 
+def verified_input_ready(job):
+    steps = {step["name"]: step.get("conclusion") for step in job["steps"]}
+    required = ("Build and verify debug variant", "Verify APK for signing",
+                "Transfer verified APK to isolated signer")
+    if any(steps.get(name) in ("failure", "cancelled", "skipped") for name in required):
+        raise ValueError("Preview verification or artifact transfer failed")
+    return all(steps.get(name) == "success" for name in required)
+
+
 def main():
     env = os.environ
     event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
@@ -46,13 +55,12 @@ def main():
     def api(path):
         return subprocess.check_output(["gh", "api", "-H", "Accept: application/vnd.github.raw+json", root + path])
 
-    # The source run waits for its signed download after its build job succeeds.
+    # The source run waits for its signed download after the verification and input upload steps succeed.
     run_id = int(run["id"])
     for _ in range(108):
         jobs = json.loads(api(f"/actions/runs/{run_id}/attempts/1/jobs"))["jobs"]
         build = [job for job in jobs if job["name"] == "Verify Beeb Preview"]
-        if len(build) == 1 and build[0]["status"] == "completed":
-            require(build[0]["conclusion"] == "success")
+        if len(build) == 1 and verified_input_ready(build[0]):
             break
         require(json.loads(api(f"/actions/runs/{run_id}"))["status"] != "completed")
         time.sleep(20)
@@ -73,7 +81,7 @@ def main():
     require(match and not artifact["expired"])
     merge, digest, verification = match.groups()
     require(pr is None or verification == "full")
-    authorize(repo, run, pr, json.loads(env["ALLOWED"]), merge, build[0]["conclusion"])
+    authorize(repo, run, pr, json.loads(env["ALLOWED"]), merge, "success")
     workflow = ".github/workflows/development-ci.yml"
     require(api(f"/contents/{workflow}?ref={merge}") == Path(workflow).read_bytes())
     with open(env["GITHUB_OUTPUT"], "a") as output:

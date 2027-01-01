@@ -86,8 +86,9 @@ jobs:
     if: github.run_attempt == '1' && github.actor == github.triggering_actor
     permissions:
       contents: read
+      actions: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     outputs:
       digest: ${{ steps.input.outputs.digest }}
       artifact: ${{ steps.transfer.outputs.artifact-id }}
@@ -174,8 +175,58 @@ jobs:
           DOWNLOAD: ${{ steps.upload.outputs.artifact-url }}
         run: printf '\n[Download APK, checksum and metadata](%s)\n' "$DOWNLOAD" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Retrieve the APK signed for this build
+        if: needs.authorize.outputs.persistent == 'true' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          workflow="$repo/contents/.github/workflows/development-ci.yml"
+          base=$(gh api "$workflow?ref=main" --jq .sha)
+          tested=$(gh api "$workflow?ref=$GITHUB_SHA" --jq .sha)
+          if [[ "$base" != "$tested" ]]; then
+            echo 'Preview signing requires the build workflow reviewed on main.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          title="Sign Preview build $GITHUB_RUN_ID"
+          for attempt in {1..68}; do
+            runs=$(gh api "$repo/actions/workflows/preview-sign.yml/runs?event=workflow_run&branch=main&per_page=100")
+            run=$(jq -c --arg title "$title" '[.workflow_runs[] | select(.display_title == $title and .run_attempt == 1)] | first // empty' <<< "$runs")
+            if [[ -n "$run" && $(jq -r .status <<< "$run") == completed ]]; then
+              [[ $(jq -r .conclusion <<< "$run") == success ]]
+              id=$(jq -r .id <<< "$run")
+              gh run download "$id" --repo "$GITHUB_REPOSITORY" --pattern 'Beeb-debug-*' --dir "$RUNNER_TEMP/signed"
+              shopt -s nullglob
+              files=("$RUNNER_TEMP"/signed/*.apk "$RUNNER_TEMP"/signed/*/*.apk)
+              [[ ${#files[@]} == 1 ]]
+              dir=$(dirname "${files[0]}")
+              (cd "$dir" && sha256sum --check -- *.apk.sha256)
+              printf 'directory=%s\nname=%s\n' "$dir" "$(basename "${files[0]}" .apk)" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo 'Timed out waiting for the automatic Preview signer' >&2
+          exit 1
+        id: signed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.signed.outputs.directory != ''
+        id: signed-upload
+        with:
+          name: ${{ steps.signed.outputs.name }}
+          path: ${{ steps.signed.outputs.directory }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ github.event_name == 'pull_request' && 3 || 7 }}
+      - name: Link the APK on this build summary
+        if: steps.signed.outputs.directory != ''
+        env:
+          DOWNLOAD: ${{ steps.signed-upload.outputs.artifact-url }}
+        run: printf '### Signed Preview APK\n[Download APK, checksum and metadata](%s)\n' "$DOWNLOAD" >> "$GITHUB_STEP_SUMMARY"
+
   sign:
-    name: Sign Beeb Preview
+    name: Sign main Preview (manual approval)
     needs: [authorize, build]
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
@@ -264,55 +315,3 @@ jobs:
         env:
           DOWNLOAD: ${{ steps.upload.outputs.artifact-url }}
         run: printf '\n[Download signed APK, checksum and metadata](%s)\n' "$DOWNLOAD" >> "$GITHUB_STEP_SUMMARY"
-
-  publish-preview:
-    name: Download signed Preview APK
-    needs: [authorize, build]
-    if: >-
-      needs.authorize.outputs.persistent == 'true' &&
-      (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
-    permissions:
-      actions: read
-      contents: read
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - name: Retrieve the APK signed for this build
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          repo="repos/$GITHUB_REPOSITORY"
-          title="Sign Preview build $GITHUB_RUN_ID"
-          for attempt in {1..68}; do
-            runs=$(gh api "$repo/actions/workflows/preview-sign.yml/runs?event=workflow_run&branch=main&per_page=100")
-            run=$(jq -c --arg title "$title" '[.workflow_runs[] | select(.display_title == $title and .run_attempt == 1)] | first // empty' <<< "$runs")
-            if [[ -n "$run" && $(jq -r .status <<< "$run") == completed ]]; then
-              [[ $(jq -r .conclusion <<< "$run") == success ]]
-              id=$(jq -r .id <<< "$run")
-              gh run download "$id" --repo "$GITHUB_REPOSITORY" --pattern 'Beeb-debug-*' --dir "$RUNNER_TEMP/signed"
-              shopt -s nullglob
-              files=("$RUNNER_TEMP"/signed/*.apk "$RUNNER_TEMP"/signed/*/*.apk)
-              [[ ${#files[@]} == 1 ]]
-              dir=$(dirname "${files[0]}")
-              (cd "$dir" && sha256sum --check -- *.apk.sha256)
-              printf 'directory=%s\nname=%s\n' "$dir" "$(basename "${files[0]}" .apk)" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            sleep 15
-          done
-          echo 'Timed out waiting for the automatic Preview signer' >&2
-          exit 1
-        id: signed
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        id: upload
-        with:
-          name: ${{ steps.signed.outputs.name }}
-          path: ${{ steps.signed.outputs.directory }}/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: ${{ github.event_name == 'pull_request' && 3 || 7 }}
-      - name: Link the APK on this build summary
-        env:
-          DOWNLOAD: ${{ steps.upload.outputs.artifact-url }}
-        run: printf '### Signed Preview APK\n[Download APK, checksum and metadata](%s)\n' "$DOWNLOAD" >> "$GITHUB_STEP_SUMMARY"
