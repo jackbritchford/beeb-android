@@ -93,7 +93,7 @@ class PlaybackActivity : ComponentActivity() {
         api = BbcApi(this); store = LocalStore(this)
         episode = intent.getStringExtra("episode")?.let { Programme.restore(JSONObject(it)) }
         next = intent.getStringExtra("next")?.let { Programme.restore(JSONObject(it)) }
-        resume = savedInstanceState?.getLong("position") ?: if (intent.getBooleanExtra("restart", false)) 0 else episode?.let(store::resume) ?: 0
+        resume = savedInstanceState?.takeIf { it.containsKey("position") }?.getLong("position") ?: if (intent.getBooleanExtra("restart", false)) 0 else episode?.let(store::resume) ?: 0
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true).forceDisableMediaCodecAsynchronousQueueing()
         player = ExoPlayer.Builder(this, renderers).setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000).build().apply { setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true); setHandleAudioBecomingNoisy(true) }
         val root = object : FrameLayout(this) {
@@ -265,7 +265,8 @@ class PlaybackActivity : ComponentActivity() {
     private fun save() { episode?.let { store.update(it, next, player.currentPosition, player.duration) } }
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putLong("position", player.currentPosition)
+        // Stream lookup can still be pending when Android recreates this activity.
+        outState.putLong("position", if (player.currentMediaItem == null) resume else player.currentPosition)
         val active = player.currentMediaItem != null &&
             lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
         outState.putBoolean("playWhenReady", if (active) player.playWhenReady else playWhenRestored)
