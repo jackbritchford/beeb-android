@@ -74,10 +74,9 @@ class BbcApi(private val context: Context) {
     fun channels(): List<Channel> = json("https://ibl.api.bbc.co.uk/ibl/v1/channels").list("channels").filter { it.optBoolean("has_schedule") }.map { j ->
         val id = j.text("id"); val name = j.text("title")
         runCatching {
-            val now = Instant.now()
-            val current = json("https://ibl.api.bbc.co.uk/ibl/v1/channels/$id/broadcasts?per_page=20").optJSONObject("broadcasts")?.list("elements")?.firstOrNull { b -> !b.optBoolean("blanked") && Instant.parse(b.text("scheduled_start")) <= now && now < Instant.parse(b.text("scheduled_end")) }
-            val e = current?.optJSONObject("episode")
-            Channel(id, name, e?.text("title") ?: name, artwork(e?.optJSONObject("images")))
+            val entries = json("https://ibl.api.bbc.co.uk/ibl/v1/channels/$id/broadcasts?per_page=20")
+                .optJSONObject("broadcasts")?.list("elements").orEmpty()
+            ChannelSchedule.apply(Channel(id, name), entries, Instant.now())
         }.getOrDefault(Channel(id, name))
     }
     private fun selector(xml: String, kind: String): List<String> {
