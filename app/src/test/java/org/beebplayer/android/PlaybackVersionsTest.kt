@@ -19,6 +19,20 @@ class PlaybackVersionsTest {
         assertTrue(runCatching {PlaybackVersions.episode(data,"m0032x5w")}.isFailure)
         assertTrue(runCatching {PlaybackVersions.episode("<html>Service Temporarily Unavailable</html>","p09pm8b0")}.isFailure)
     }
+    @Test fun availablePreferredEditionTakesPriorityOverStandardUhd() {
+        val now = Instant.parse("2026-01-01T00:00:00Z")
+        val episode = JSONObject("""{"versions":[
+            {"id":"m0000001","kind":"original","uhd":true},
+            {"id":"m0000002","kind":"audio-described","availability":{"end":"2026-01-01T00:00:00Z"}},
+            {"id":"m0000003","kind":"audio-described"},
+            {"id":"m0000004","kind":"signed"}]}""")
+        assertEquals(listOf("m0000003", "m0000001"),
+            PlaybackVersions.available(episode, now, PlaybackEdition.DESCRIBED).map { it.text("id") })
+        assertEquals(listOf("m0000004", "m0000001"),
+            PlaybackVersions.available(episode, now, PlaybackEdition.SIGNED).map { it.text("id") })
+        assertEquals(listOf("m0000001"), PlaybackVersions.available(episode, now).map { it.text("id") })
+    }
+
     @Test fun expiresAtBoundaryAndDeduplicatesIds() {
         val e=JSONObject("""{"versions":[{"id":"m0000001","availability":{"end":"2026-01-01T00:00:00.000Z"}},{"id":"m0000002"},{"id":"m0000002"},{"id":"../bad"}]}""")
         assertEquals(listOf("m0000002"),PlaybackVersions.available(e,Instant.parse("2026-01-01T00:00:00Z")).map {it.text("id")})

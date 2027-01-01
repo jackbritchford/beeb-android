@@ -13,8 +13,9 @@ import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-class BbcApi(private val context: Context) {
-    val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build()
+class BbcApi(private val context: Context, val http: OkHttpClient = OkHttpClient.Builder()
+    .connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build()) {
+    private val store = LocalStore(context)
     val vault = IdentityVault(context)
     fun get(url: String, client: OkHttpClient = http): String {
         if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("Request cancelled")
@@ -53,20 +54,25 @@ class BbcApi(private val context: Context) {
         return Page(body.list("elements").map(Programme::show), number, maxOf(1, (body.optInt("count") + body.optInt("per_page") - 1) / body.optInt("per_page")))
     }
     fun episodes(show: Programme): List<Programme> {
+        val preferred = store.preferredEdition()
         val result = linkedMapOf<String, Programme>(); val seen = mutableSetOf<String>(); var page = 1
         while (page <= 200) {
             val body = try { json("https://ibl.api.bbc.co.uk/ibl/v1/programmes/${Parsing.pid(show.id)}/episodes?page=$page&per_page=200").getJSONObject("programme_episodes") }
             catch (e: Exception) { if (page == 1) return listOf(episode(show.id)); throw e }
             check(body.optInt("page") == page && body.optInt("per_page") > 0) { "Unexpected episode pagination" }
             val newIds = body.list("elements").map { it.text("id") }.filter { seen.add(it) }
-            val additions = body.list("elements").filter { PlaybackVersions.available(it).isNotEmpty() }.map(Programme::episode).filterNot { it.id in result }
+            val additions = body.list("elements").mapNotNull { selectEpisode(it, preferred) }.filterNot { it.id in result }
             additions.forEach { result[it.id] = it }
             if (page * body.optInt("per_page") >= body.optInt("count")) return Parsing.ordered(result.values.toList())
             check(newIds.isNotEmpty()) { "Episode paging stopped early" }; page++
         }
         error("Programme has too many episode pages")
     }
-    fun episode(id: String): Programme = Programme.episode(episodeJson(id))
+    private fun selectEpisode(data: JSONObject, preferred: PlaybackEdition): Programme? =
+        PlaybackVersions.available(data, preferred = preferred).firstOrNull()?.let { Programme.episode(data, it) }
+
+    fun episode(id: String): Programme = selectEpisode(episodeJson(id), store.preferredEdition())
+        ?: error("No available edition of this episode matches your playback preference.")
     private fun episodeJson(id: String): JSONObject {
         val pid=Parsing.pid(id)
         return PlaybackVersions.episode(get("https://ibl.api.bbc.co.uk/ibl/v1/episodes/$pid"),pid)
@@ -203,10 +209,11 @@ class BbcApi(private val context: Context) {
         error("BBC did not return a verifiable 4K HLG stream. Your existing UHD setup has been kept. Please try again later.")
     }
     fun stream(p: Programme, allowUhd: Boolean): Stream {
-        val fresh = episode(p.id)
-        var source = if (allowUhd && vault.configured()) runCatching { uhd(fresh) }.getOrNull() ?: hd(fresh.version) else hd(fresh.version)
-        val details = runCatching { episodeJson(p.id) }.getOrNull()
-        val v = details?.list("versions")?.firstOrNull { it.text("id") == source.version }
+        val details = episodeJson(p.id)
+        val fresh = selectEpisode(details, store.preferredEdition())
+            ?: error("No available edition of this episode matches your playback preference.")
+        var source = if (allowUhd && fresh.edition == PlaybackEdition.STANDARD && vault.configured()) runCatching { uhd(fresh) }.getOrNull() ?: hd(fresh.version) else hd(fresh.version)
+        val v = details.list("versions").firstOrNull { it.text("id") == source.version }
         // Download optional captions before attaching them: caption network failures must not abort UHD.
         val captions = runCatching {
             val url = selector(listing(source.version, "iptv-all"), "captions").firstOrNull() ?: return@runCatching ""
