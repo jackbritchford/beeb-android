@@ -144,7 +144,7 @@ jobs:
         id: transfer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: signing-input-${{ github.run_id }}
+          name: signing-input-${{ github.run_id }}-${{ github.sha }}-${{ steps.input.outputs.digest }}-${{ env.VERIFICATION }}
           path: ${{ runner.temp }}/beeb-input.bin
           if-no-files-found: error
           compression-level: 0
@@ -178,6 +178,7 @@ jobs:
     name: Sign Beeb Preview
     needs: [authorize, build]
     if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
       needs.authorize.outputs.persistent == 'true' &&
       github.run_attempt == '1' && github.actor == github.triggering_actor
     environment: development-signing
@@ -198,7 +199,7 @@ jobs:
       - name: Load the administrator-reviewed verifier and check workflow identity
         env:
           GH_TOKEN: ${{ github.token }}
-          TRUSTED: ${{ vars.BEEB_SIGNING_REVISION }}
+          TRUSTED: ${{ vars.BEEB_MAIN_SIGNING_REVISION || vars.BEEB_SIGNING_REVISION }}
           ARTIFACT_ID: ${{ needs.build.outputs.artifact }}
         shell: bash
         run: |

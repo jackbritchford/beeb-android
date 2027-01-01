@@ -84,7 +84,17 @@ def main():
     event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
     sha = env["GITHUB_SHA"]
     run = int(env["GITHUB_RUN_NUMBER"])
-    if pr:
+    if env["GITHUB_EVENT_NAME"] == "workflow_run":
+        run_info = event["workflow_run"]
+        number = int(env["PR_NUMBER"])
+        source = run_info["head_branch"]
+        sha = env["MERGE_SHA"]
+        label = slug(source)
+        if number:
+            label = f"PR-{number}"
+            metadata.update(pullRequest=number, destinationBranch="main",
+                            headCommit=run_info["head_sha"], testedMergeCommit=sha)
+    elif pr:
         request = event["pull_request"]
         source = request["head"]["ref"]
         label = f'PR-{int(request["number"])}'
