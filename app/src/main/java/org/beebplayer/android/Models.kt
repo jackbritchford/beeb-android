@@ -30,7 +30,7 @@ data class Programme(val id: String, val title: String, val subtitle: String = "
 data class Feature(val show: Programme, val image: String, val headline: String, val summary: String)
 data class Home(val features: List<Feature>, val rows: List<Pair<String, List<Programme>>>)
 data class Page(val shows: List<Programme>, val number: Int, val totalPages: Int)
-data class Channel(val id: String, val name: String, val title: String = name, val image: String = "")
+data class Channel(val id: String, val name: String, val title: String = name, val image: String = "", val next: UpcomingBroadcast? = null)
 data class Skip(val title: String, val startMs: Long, val endMs: Long) {
     fun contains(ms: Long) = ms >= startMs && ms < endMs
     companion object {

@@ -159,7 +159,7 @@ class MainActivity : ComponentActivity() {
         io.execute { val result = runCatching(task); main.post { if (generation == id && !isDestroyed) { content.removeView(spinner); result.fold(done) { error -> content.addView(label(error.message ?: "Unable to load", 19f, true)); content.addView(button("Retry") { load(title, task, done) }) } } } }
     }
     private fun image(url: String, height: Int) = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF24212A.toInt()); layoutParams = LinearLayout.LayoutParams(-1, dp(height)); contentDescription = null; if (url.isNotEmpty()) Images.load(api, url, this) }
-    private fun card(p: Programme, action: () -> Unit): View = LinearLayout(this).apply {
+    private fun card(p: Programme, action: () -> Unit): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(4), dp(4), dp(4))
         isFocusable = true; isFocusableInTouchMode = true; contentDescription = p.title + " " + p.subtitle
         val art = image(p.image, 140).apply {
@@ -184,12 +184,15 @@ class MainActivity : ComponentActivity() {
         programmes.forEach { p -> line.addView(card(p) { onSelect(p) }, LinearLayout.LayoutParams(dp(250), -2).apply { marginEnd = dp(16) }) }
         content.addView(HorizontalScrollView(this).apply { clipToPadding = false; addView(line) })
     }
-    private fun grid(items: List<Programme>, onSelect: (Programme) -> Unit) {
+    private fun grid(items: List<Programme>, onSelect: (Programme) -> Unit) =
+        gridCards(items) { programme -> card(programme) { onSelect(programme) } }
+
+    private fun <T> gridCards(items: List<T>, makeCard: (T) -> View) {
         val available = resources.displayMetrics.widthPixels / resources.displayMetrics.density - 116
         val columns = maxOf(2, (available / 265).toInt())
         items.chunked(columns).forEach { group ->
             val line = LinearLayout(this)
-            group.forEach { p -> line.addView(card(p) { onSelect(p) }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(10), dp(12)) }) }
+            group.forEach { item -> line.addView(makeCard(item), LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(10), dp(12)) }) }
             repeat(columns - group.size) { line.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }; content.addView(line)
         }
     }
@@ -488,7 +491,31 @@ class MainActivity : ComponentActivity() {
     }
     private fun play(p: Programme, next: Programme?, restart: Boolean) { startActivity(Intent(this, PlaybackActivity::class.java).putExtra("episode", p.json().toString()).putExtra("next", next?.json()?.toString()).putExtra("restart", restart)) }
     private fun saved() { returnScreen = { saved() }; reset("Saved programmes"); val items = store.saved(); if (items.isEmpty()) content.addView(label("Save a programme from its episode page.", 20f, true)); grid(items, ::openShow) }
-    private fun live() { returnScreen = { live() }; load("Live", { api.channels() }) { channels -> grid(channels.map { Programme(it.id, it.title, it.name, image = it.image) }) { p -> startActivity(Intent(this, PlaybackActivity::class.java).putExtra("channel", p.id).putExtra("title", p.title + " · " + p.subtitle)) } } }
+    private fun live() = live(api::channels)
+
+    internal fun live(lineup: () -> List<Channel>) {
+        returnScreen = { live() }
+        load("Live", lineup, ::showLiveChannels)
+    }
+
+    private fun showLiveChannels(channels: List<Channel>) {
+        val clock = android.text.format.DateFormat.getTimeFormat(this)
+        gridCards(channels) { channel ->
+            val current = channel.title.takeUnless { it == channel.name || it.isBlank() }
+            val caption = listOfNotNull(channel.name, current).joinToString("\n")
+            val next = channel.next?.let { "Next · ${clock.format(java.util.Date.from(it.start))} · ${it.title}" }
+            card(Programme(channel.id, channel.title, caption, image = channel.image)) {
+                startActivity(Intent(this, PlaybackActivity::class.java).putExtra("channel", channel.id)
+                    .putExtra("title", listOfNotNull(current, channel.name).joinToString(" · ")))
+            }.apply {
+                if (next != null) addView(label(next, 15f, true).apply {
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                contentDescription = listOfNotNull(channel.name, current, next).joinToString(". ")
+            }
+        }
+    }
     private fun saveBackupToDownloads(bytes: ByteArray) {
         if (android.os.Build.VERSION.SDK_INT < 29) {
             pendingBackup = bytes
