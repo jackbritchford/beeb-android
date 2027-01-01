@@ -14,6 +14,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.Executor
 
 @SdkSuppress(minSdkVersion = 28)
@@ -25,6 +28,59 @@ class CatalogueThreadTest {
 
     @Test fun opening4kKeepsCatalogueReadsOffTheUiThread() = checkScreen(search = false)
     @Test fun openingSearchKeepsCatalogueReadsOffTheUiThread() = checkScreen(search = true)
+
+    @Test fun switchingScreensReceivesTheExistingRefreshResult() = checkRefreshHandoff(failRefresh = false)
+    @Test fun switchingScreensShowsTheSavedCatalogueIfRefreshFails() = checkRefreshHandoff(failRefresh = true)
+
+    private fun checkRefreshHandoff(failRefresh: Boolean) {
+        val ins = InstrumentationRegistry.getInstrumentation()
+        val intent = Intent(ins.targetContext, MainActivity::class.java).setAction(Intent.ACTION_APPLICATION_PREFERENCES)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val requests = AtomicInteger()
+        val oldUpdates = AtomicInteger()
+        val newUpdates = AtomicInteger()
+        val fetch = {
+            requests.incrementAndGet()
+            started.countDown()
+            check(release.await(8, TimeUnit.SECONDS))
+            if (failRefresh) throw java.io.IOException("Fixture offline")
+        }
+        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            lateinit var old: TextView
+            lateinit var current: TextView
+            try {
+                scenario.onActivity { activity ->
+                    old = TextView(activity)
+                    activity.setContentView(old)
+                    activity.refreshCatalogue(old, true, fetch) { oldUpdates.incrementAndGet() }
+                }
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                scenario.onActivity { activity ->
+                    current = TextView(activity)
+                    activity.setContentView(current)
+                    activity.refreshCatalogue(current, false, fetch) { newUpdates.incrementAndGet() }
+                    assertFalse(old.isAttachedToWindow)
+                    assertEquals("Updating programme catalogue…", current.text.toString())
+                }
+                release.countDown()
+                val deadline = SystemClock.uptimeMillis() + 5000
+                var message = ""
+                do {
+                    scenario.onActivity { message = current.text.toString() }
+                    if (message != "Updating programme catalogue…") break
+                    SystemClock.sleep(40)
+                } while (SystemClock.uptimeMillis() < deadline)
+                val expected = if (failRefresh) "Using the saved catalogue. Refresh is unavailable right now." else "Catalogue updated"
+                assertEquals(expected, message)
+                assertEquals(1, requests.get())
+                assertEquals(0, oldUpdates.get())
+                assertEquals(if (failRefresh) 0 else 1, newUpdates.get())
+            } finally {
+                release.countDown()
+            }
+        }
+    }
 
     private fun checkScreen(search: Boolean) {
         val ins = InstrumentationRegistry.getInstrumentation()

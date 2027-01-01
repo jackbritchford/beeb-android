@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity() {
     private val searchWorker = Executors.newSingleThreadExecutor()
     private var searchTask: java.util.concurrent.Future<*>? = null
     private var searchRevision = 0
-    private var refreshingCatalogue = false
+    private var catalogueRefreshComplete: ((Result<Unit>) -> Unit)? = null
     private val catalogue by lazy { CatalogueIndex(this, api) }
     private val voiceSearch = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val query = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -299,25 +299,38 @@ class MainActivity : ComponentActivity() {
         content.addView(discoveryText("Refresh catalogue") { refreshCatalogue(status,true) { if(currentTab=="Browse") uhdCatalogue() } })
         refreshCatalogue(status,false) { if(currentTab=="Browse") uhdCatalogue() }
     }
-    private fun refreshCatalogue(status: TextView, force: Boolean, done: () -> Unit) {
-        if (refreshingCatalogue) return
-        if (!force) {
+    internal fun refreshCatalogue(status: TextView, force: Boolean, refresh: () -> Unit = { catalogue.refresh() }, done: () -> Unit) {
+        val alreadyRefreshing = catalogueRefreshComplete != null
+        if (!force && !alreadyRefreshing) {
             io.execute {
                 val stale = runCatching { catalogue.needsRefresh() }
                 main.post {
                     if (isDestroyed || !status.isAttachedToWindow) return@post
-                    stale.fold({ refresh ->
-                        if (refresh) refreshCatalogue(status, true, done)
+                    stale.fold({ needed ->
+                        if (needed) refreshCatalogue(status, true, refresh, done)
                     }, { status.text = "Unable to read the saved catalogue." })
                 }
             }
             return
         }
-        refreshingCatalogue=true;status.text="Updating programme catalogue…"
-        io.execute { val result=runCatching { catalogue.refresh() }; main.post {
-            refreshingCatalogue=false
-            if(!isDestroyed && status.isAttachedToWindow) result.fold({ status.text="Catalogue updated";done() },{ status.text="Using the saved catalogue. Refresh is unavailable right now." })
-        } }
+        status.text = "Updating programme catalogue…"
+        catalogueRefreshComplete = { result ->
+            if (!isDestroyed && status.isAttachedToWindow) {
+                result.fold({
+                    status.text = "Catalogue updated"
+                    done()
+                }, { status.text = "Using the saved catalogue. Refresh is unavailable right now." })
+            }
+        }
+        if (alreadyRefreshing) return
+        io.execute {
+            val result = runCatching(refresh)
+            main.post {
+                val complete = catalogueRefreshComplete
+                catalogueRefreshComplete = null
+                complete?.invoke(result)
+            }
+        }
     }
     private fun search() {
         currentTab="Search"; returnScreen={ search() }; reset("Search")
