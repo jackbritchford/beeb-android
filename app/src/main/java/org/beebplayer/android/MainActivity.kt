@@ -2,6 +2,7 @@
 package org.beebplayer.android
 
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.doOnLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import android.app.AlertDialog
@@ -279,15 +280,29 @@ class MainActivity : ComponentActivity() {
             }; repeat(3-group.size) { row.addView(View(this),LinearLayout.LayoutParams(0,1,1f)) }; categoriesHost.addView(row) }
         },{ categoriesHost.addView(label("Categories unavailable. A–Z and 4K UHD are still available.",16f,true)) }) } }
     }
-    private fun uhdCatalogue() {
-        if(backStack.isEmpty()) backStack.add { browse() }
-        returnScreen={ uhdCatalogue() }; reset("4K UHD")
-        val items=catalogue.allUhd()
-        content.addView(label("${items.size} programmes",16f,true))
+    private data class UhdPosition(val shown: Int = 30, val index: Int = -1, val programmeId: String? = null, val scrollY: Int = 0)
+
+    private fun uhdCatalogue() = uhdCatalogue(UhdPosition())
+
+    private fun uhdCatalogue(position: UhdPosition) {
+        if (backStack.isEmpty()) backStack.add { browse() }
+        returnScreen = { uhdCatalogue(position) }
+        load("4K UHD", { catalogue.allUhd() }) { items -> showUhdCatalogue(items, position) }
+    }
+
+    private fun showUhdCatalogue(items: List<Programme>, position: UhdPosition) {
+        content.addView(label("${items.size} programmes", 16f, true))
+        val scroll = body.parent as ScrollView
         var shown = 0
+        fun remember(show: Programme? = null): UhdPosition {
+            val index = if (show != null) items.indexOf(show) else content.getFocusables(View.FOCUS_FORWARD).indexOf(currentFocus)
+            val id = if (index in 0 until shown) items[index].id else null
+            return UhdPosition(shown, index, id, scroll.scrollY)
+        }
         lateinit var more: TextView
         val status = label("", 15f, true)
-        val refresh = discoveryText("Refresh catalogue") { refreshCatalogue(status,true) { if(currentTab=="Browse") uhdCatalogue() } }
+        fun reload() { if (currentTab == "Browse") uhdCatalogue(remember()) }
+        val refresh = discoveryText("Refresh catalogue") { refreshCatalogue(status, true, done = ::reload) }
         fun append() {
             val moveFocus = more.hasFocus()
             content.removeView(more)
@@ -295,7 +310,14 @@ class MainActivity : ComponentActivity() {
             content.removeView(refresh)
             val firstNewRow = content.childCount
             val end = minOf(shown + 30, items.size)
-            grid(items.subList(shown, end), ::openShow)
+            grid(items.subList(shown, end)) { show ->
+                val selection = remember(show)
+                returnScreen = {
+                    reset("4K UHD")
+                    showUhdCatalogue(items, selection)
+                }
+                openShow(show)
+            }
             shown = end
             if (shown < items.size) content.addView(more)
             content.addView(status)
@@ -303,8 +325,21 @@ class MainActivity : ComponentActivity() {
             if (moveFocus) focusFirstCard(content, firstNewRow)
         }
         more = discoveryText("Show more programmes  ›") { append() }
-        append()
-        refreshCatalogue(status,false) { if(currentTab=="Browse") uhdCatalogue() }
+        val newIndex = position.programmeId?.let { id -> items.indexOfFirst { it.id == id } } ?: -1
+        val target = maxOf(position.shown, newIndex + 1).coerceAtMost(items.size)
+        do { append() } while (shown < target)
+        if (position.index >= 0) {
+            val screen = generation
+            content.doOnLayout { layout ->
+                if (generation == screen) {
+                    val focusables = layout.getFocusables(View.FOCUS_FORWARD)
+                    val index = if (newIndex >= 0) newIndex else minOf(position.index, focusables.lastIndex)
+                    focusables.getOrNull(index)?.requestFocus()
+                    if (newIndex < 0 || newIndex == position.index) scroll.scrollTo(0, position.scrollY)
+                }
+            }
+        }
+        refreshCatalogue(status, false, done = ::reload)
     }
     private fun refreshCatalogue(status: TextView, force: Boolean, done: () -> Unit) {
         if(refreshingCatalogue || !force && !catalogue.needsRefresh()) return

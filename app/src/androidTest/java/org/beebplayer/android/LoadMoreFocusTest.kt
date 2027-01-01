@@ -55,6 +55,32 @@ class LoadMoreFocusTest {
             waitFor("focus on first newly loaded programme") {
                 it.currentFocus?.contentDescription?.toString() == target.title + " " + target.subtitle
             }
+            if (!search) {
+                val expanded = catalogue.allUhd()
+                val next = expanded[31]
+                val last = expanded[59]
+                ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+                waitFor("second added programme") { it.currentFocus?.contentDescription == next.title + " " + next.subtitle }
+                var scrollY = 0
+                scenario.onActivity { activity ->
+                    val body = MainActivity::class.java.getDeclaredField("body").apply { isAccessible = true }
+                        .get(activity) as View
+                    scrollY = (body.parent as android.widget.ScrollView).scrollY
+                }
+                ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+                waitFor("selected programme details") { activity ->
+                    views(activity.window.decorView).filterIsInstance<TextView>().any { it.text == next.title } &&
+                        views(activity.window.decorView).none { (it as? TextView)?.text == "Show more programmes  ›" }
+                }
+                ins.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                waitFor("expanded 4K list, selected card and scroll offset after Back") { activity ->
+                    val body = MainActivity::class.java.getDeclaredField("body").apply { isAccessible = true }
+                        .get(activity) as View
+                    activity.currentFocus?.contentDescription == next.title + " " + next.subtitle &&
+                        (body.parent as android.widget.ScrollView).scrollY == scrollY &&
+                        views(activity.window.decorView).any { it.contentDescription == last.title + " " + last.subtitle }
+                }
+            }
         }
     }
 
