@@ -160,6 +160,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun image(url: String, height: Int) = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF24212A.toInt()); layoutParams = LinearLayout.LayoutParams(-1, dp(height)); contentDescription = null; if (url.isNotEmpty()) Images.load(api, url, this) }
     private fun card(p: Programme, action: () -> Unit): View = LinearLayout(this).apply {
+        tag = p.id
         orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(4), dp(4), dp(4))
         isFocusable = true; isFocusableInTouchMode = true; contentDescription = p.title + " " + p.subtitle
         val art = image(p.image, 140).apply {
@@ -304,7 +305,10 @@ class MainActivity : ComponentActivity() {
             if(!isDestroyed && status.isAttachedToWindow) result.fold({ status.text="Catalogue updated";done() },{ status.text="Using the saved catalogue. Refresh is unavailable right now." })
         } }
     }
-    private fun search() {
+    private fun search() = search(null)
+
+    private fun search(returnTo: String?) {
+        var pendingSelection = returnTo
         currentTab="Search"; returnScreen={ search() }; reset("Search")
         val bar=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(dp(10),dp(3),dp(10),dp(3)); background=GradientDrawable().apply { setColor(0xFF24212B.toInt());cornerRadius=dp(30).toFloat() } }
         val field=EditText(this).apply {
@@ -341,16 +345,27 @@ class MainActivity : ComponentActivity() {
                 val matches=try { catalogue.search(query) } catch (_: java.util.concurrent.CancellationException) { return@submit }
                 main.post {
                     if(isDestroyed || searchInput!==field || revision!=searchRevision) return@post
+                    val selectedId = pendingSelection ?: currentFocus?.takeIf { results.hasFocus() }?.tag as? String
+                    pendingSelection = null
                     results.removeAllViews()
                     results.addView(label(if(query.isBlank()) "Find programmes by title or description" else "${matches.size} ${if(matches.size==1) "result" else "results"} for “$query”",18f,true))
                     var shown=0;lateinit var more: TextView
                     fun append() {
                         results.removeView(more); val next=matches.drop(shown).take(if(shown==0)9 else 30);shown+=next.size
                         val previous=content;content=results
-                        try { grid(next,::openShow) } finally { content=previous }
+                        try {
+                            grid(next) { show ->
+                                val id = show.id
+                                returnScreen = { search(id) }
+                                openShow(show)
+                            }
+                        } finally { content=previous }
                         if(shown<matches.size)results.addView(more)
                     }
                     more=discoveryText("More results  ›") { append() };append()
+                    val selectedIndex = selectedId?.let { id -> matches.indexOfFirst { it.id == id } } ?: -1
+                    while (shown <= selectedIndex) append()
+                    if (selectedIndex >= 0 && !moveFocus) results.findViewWithTag<View>(selectedId)?.requestFocus()
                     if(moveFocus) (0 until results.childCount).map {results.getChildAt(it)}.filterIsInstance<LinearLayout>().firstOrNull()?.getChildAt(0)?.requestFocus()
                 }
             }
