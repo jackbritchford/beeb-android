@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Beeb — Sign verified PR Preview
+on:
+  workflow_run:
+    workflows: ["Beeb — Development CI"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  authorize:
+    if: >-
+      github.run_attempt == '1' && github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id &&
+      vars.BEEB_PERSISTENT_DEBUG_SIGNING == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      artifact: ${{ steps.check.outputs.artifact }}
+      digest: ${{ steps.check.outputs.digest }}
+      merge: ${{ steps.check.outputs.merge }}
+      number: ${{ steps.check.outputs.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows
+            scripts/authorize-preview.py
+          sparse-checkout-cone-mode: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALLOWED: ${{ vars.BEEB_ALLOWED_ACTOR_IDS }}
+        run: python3 -I scripts/authorize-preview.py
+
+  sign:
+    needs: authorize
+    if: github.run_attempt == '1'
+    environment: preview-pr-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    env:
+      BUILD_TOOLS: '36.0.0'
+      VERIFICATION: full
+      EXPECTED_CERT: ${{ vars.BEEB_DEBUG_CERT_SHA256 }}
+      INPUT_SHA256: ${{ needs.authorize.outputs.digest }}
+      MERGE_SHA: ${{ needs.authorize.outputs.merge }}
+      PR_NUMBER: ${{ needs.authorize.outputs.number }}
+    steps:
+      - name: Verify pinned signer and load reviewed helper
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRUSTED: ${{ vars.BEEB_SIGNING_REVISION }}
+        run: |
+          [[ "$TRUSTED" =~ ^[0-9a-f]{40}$ && "$EXPECTED_CERT" =~ ^[0-9a-f]{64}$ ]]
+          api="repos/$GITHUB_REPOSITORY/contents"
+          for file in .github/workflows/preview-sign.yml scripts/authorize-preview.py .github/workflows/development-ci.yml; do
+            gh api -H 'Accept: application/vnd.github.raw+json' "$api/$file?ref=$TRUSTED" > "$RUNNER_TEMP/trusted"
+            gh api -H 'Accept: application/vnd.github.raw+json' "$api/$file?ref=$GITHUB_SHA" > "$RUNNER_TEMP/current"
+            cmp "$RUNNER_TEMP/trusted" "$RUNNER_TEMP/current"
+          done
+          gh api -H 'Accept: application/vnd.github.raw+json' "$api/scripts/development-apk.py?ref=$TRUSTED" > "$RUNNER_TEMP/verify.py"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;$BUILD_TOOLS"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          artifact-ids: ${{ needs.authorize.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/incoming
+
+      - name: Verify input digest, signature and debug package
+        run: python3 -I "$RUNNER_TEMP/verify.py" --verify-input
+
+      - name: Sign only the verified APK
+        shell: bash
+        env:
+          KEYSTORE: ${{ secrets.BEEB_DEBUG_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.BEEB_DEBUG_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.BEEB_DEBUG_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.BEEB_DEBUG_KEY_PASSWORD }}
+        run: |
+          set -eu
+          : "${KEYSTORE:?Missing development keystore}" "${STORE_PASSWORD:?Missing store password}"
+          : "${KEY_ALIAS:?Missing development alias}" "${KEY_PASSWORD:?Missing key password}"
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/preview.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$key"
+          unset KEYSTORE
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
+            --v1-signing-enabled false --v2-signing-enabled true --v4-signing-enabled false \
+            --ks "$key" --ks-type PKCS12 --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --out "$RUNNER_TEMP/preview.apk" "$RUNNER_TEMP/incoming/beeb-input.bin"
+
+      - name: Verify expected certificate and prepare persistent download
+        id: package
+        run: python3 -I "$RUNNER_TEMP/verify.py" --persistent
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: |
+            ${{ runner.temp }}/beeb-download/${{ steps.package.outputs.name }}.apk
+            ${{ runner.temp }}/beeb-download/${{ steps.package.outputs.name }}.apk.sha256
+            ${{ runner.temp }}/beeb-download/metadata.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+      - name: Link signed artifact
+        env:
+          DOWNLOAD: ${{ steps.upload.outputs.artifact-url }}
+        run: printf '\n[Download signed APK, checksum and metadata](%s)\n' "$DOWNLOAD" >> "$GITHUB_STEP_SUMMARY"
