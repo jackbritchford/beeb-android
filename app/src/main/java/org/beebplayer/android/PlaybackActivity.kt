@@ -88,7 +88,7 @@ class PlaybackActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         api = BbcApi(this); store = LocalStore(this)
         episode = intent.getStringExtra("episode")?.let { Programme.restore(JSONObject(it)) }
-        next = intent.getStringExtra("next")?.let { Programme.restore(JSONObject(it)) }
+        next = intent.getStringExtra("next")?.let { Programme.restore(JSONObject(it)) }?.takeUnless { it.id == episode?.id }
         resume = savedInstanceState?.getLong("position") ?: if (intent.getBooleanExtra("restart", false)) 0 else episode?.let(store::resume) ?: 0
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true).forceDisableMediaCodecAsynchronousQueueing()
         player = ExoPlayer.Builder(this, renderers).setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000).build().apply { setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true); setHandleAudioBecomingNoisy(true) }
@@ -114,7 +114,12 @@ class PlaybackActivity : ComponentActivity() {
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) { status.visibility = View.GONE; extras.ready(); badge() }
-                if (state == Player.STATE_ENDED) { episode?.let { store.update(it, next, player.duration, player.duration, true) }; extras.show(); extras.update(currentSkip, next) }
+                if (state == Player.STATE_ENDED) {
+                    episode?.let { store.update(it, next, player.duration, player.duration, true) }
+                    extras.show()
+                    extras.update(currentSkip, next)
+                    autoPlayNextIfEnded()
+                }
                 diagnostic("state-$state")
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) { extras.update(); if (!isPlaying && player.playbackState == Player.STATE_READY) extras.show() }
@@ -138,7 +143,12 @@ class PlaybackActivity : ComponentActivity() {
             val current = episode!!
             io.execute {
                 val following = runCatching { api.episodes(Programme(current.showId, current.title)).let { items -> items.indexOfFirst { it.id == current.id }.takeIf { it >= 0 }?.let { items.getOrNull(it + 1) } } }.getOrNull()
-                main.post { if (alive) next = following }
+                main.post {
+                    if (alive) {
+                        next = following
+                        autoPlayNextIfEnded()
+                    }
+                }
             }
         }
     }
@@ -190,7 +200,14 @@ class PlaybackActivity : ComponentActivity() {
     override fun onResume() { super.onResume(); applyCaptionAppearance(); extras.overlay?.setActive(true) }
     private fun supportsUhd(): Boolean = UhdSupport.inspect(this).supported
     private fun badge() { extras.update(currentSkip, next) }
+    private fun autoPlayNextIfEnded() {
+        if (episode != null && player.playbackState == Player.STATE_ENDED && player.playWhenReady &&
+            lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED && store.autoPlayNext()) {
+            playNext()
+        }
+    }
     private fun playNext() {
+        if (!alive || isFinishing) return
         val upcoming = next ?: return
         save()
         startActivity(android.content.Intent(this, PlaybackActivity::class.java).putExtra("episode", upcoming.json().toString()).putExtra("restart", true))

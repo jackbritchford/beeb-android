@@ -567,6 +567,14 @@ class MainActivity : ComponentActivity() {
             } }
         })
         if (api.vault.configured()) content.addView(discoveryText("Forget UHD identity") { AlertDialog.Builder(this).setMessage("Remove UHD setup from this app?").setPositiveButton("Forget") { _, _ -> api.vault.forget(); settings() }.setNegativeButton("Cancel", null).show() })
+        content.addView(label("Playback", 22f))
+        fun nextEpisodeLabel() = "Automatically play next episode: ${if (store.autoPlayNext()) "On" else "Off"}"
+        lateinit var nextEpisode: TextView
+        nextEpisode = discoveryText(nextEpisodeLabel()) {
+            store.autoPlayNext(!store.autoPlayNext())
+            nextEpisode.text = nextEpisodeLabel()
+        }
+        content.addView(nextEpisode)
         content.addView(label("TV home", 22f))
         content.addView(discoveryText("Add live-channel cards to TV home") {
             val busy = Toast.makeText(this, "Updating live-channel cards…", Toast.LENGTH_SHORT); busy.show()
