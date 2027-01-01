@@ -12,6 +12,10 @@ data class Progress(val episode: Programme, val next: Programme?, val position: 
     val nextAfterTarget get() = if (completed) null else successor
     fun json() = JSONObject().put("episode", episode.json()).put("next", next?.json()).put("position", position).put("duration", duration).put("completed", completed).put("updated", updated)
 }
+internal enum class SubtitleDefault(val label: String) {
+    SYSTEM("Follow Android"), ON("On when available"), OFF("Off")
+}
+
 class LocalStore(context: Context) {
     private val prefs = context.getSharedPreferences("BeebLocal", Context.MODE_PRIVATE)
     fun saved(): List<Programme> = runCatching { JSONArray(prefs.getString("saved", "[]")).objects().map(Programme::restore) }.getOrDefault(emptyList())
@@ -20,6 +24,16 @@ class LocalStore(context: Context) {
         val all = saved().toMutableList(); if (!all.removeAll { it.id == p.id }) all.add(0, p)
         prefs.edit().putString("saved", JSONArray(all.map { it.json() }).toString()).apply()
     }
+
+    internal fun subtitleDefault(): SubtitleDefault {
+        val name = prefs.getString("subtitleDefault", null)
+        return SubtitleDefault.entries.firstOrNull { it.name == name } ?: SubtitleDefault.SYSTEM
+    }
+
+    internal fun subtitleDefault(value: SubtitleDefault) {
+        prefs.edit().putString("subtitleDefault", value.name).apply()
+    }
+
     fun history(): List<Progress> = runCatching {
         JSONArray(prefs.getString("history", "[]")).objects().map { j -> Progress(Programme.restore(j.getJSONObject("episode")), j.optJSONObject("next")?.let(Programme::restore), j.optLong("position"), j.optLong("duration"), j.optBoolean("completed"), j.optLong("updated")) }.sortedByDescending { it.updated }
     }.getOrDefault(emptyList())

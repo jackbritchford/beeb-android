@@ -560,6 +560,21 @@ class MainActivity : ComponentActivity() {
             } }
         }
     }
+    private fun subtitleDefaultControl(): TextView {
+        fun title() = "Subtitles at start · ${store.subtitleDefault().label}"
+        lateinit var control: TextView
+        control = discoveryText(title()) {
+            val options = SubtitleDefault.entries
+            AlertDialog.Builder(this).setTitle("Subtitles at start")
+                .setSingleChoiceItems(options.map { it.label }.toTypedArray(), store.subtitleDefault().ordinal) { dialog, index ->
+                    store.subtitleDefault(options[index])
+                    control.text = title()
+                    dialog.dismiss()
+                }.show()
+        }
+        return control
+    }
+
     private fun settings() {
         returnScreen = { settings() }
         reset("Settings")
@@ -584,6 +599,7 @@ class MainActivity : ComponentActivity() {
             }, { Toast.makeText(this, "The launcher could not accept the live-channel row.", Toast.LENGTH_LONG).show() }) } }
         })
         content.addView(label("Subtitles", 22f))
+        content.addView(subtitleDefaultControl())
         content.addView(discoveryText("Captions on 10-second rewind: ${if (store.autoCaptions()) "On" else "Off"}") {
             store.autoCaptions(!store.autoCaptions())
             (content.findFocus() as? TextView)?.text="Captions on 10-second rewind: ${if(store.autoCaptions()) "On" else "Off"}"
