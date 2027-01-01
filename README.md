@@ -14,6 +14,10 @@ An independent native BBC player for Android TV and Google TV. Android 8.0 (API 
 - Received-quality label: 4K HDR requires 2160p video and HDR transfer signalling from the decoder format. A catalogue badge is only an availability hint, not proof of output quality.
 - Automatically configures the app for UHD playback: open **Settings → Enable BBC UHD**. No computer helper is needed.
 
+## Episode links
+
+TV guides can send an Android `ACTION_VIEW` intent with `beeb://episode/<pid>` to play an episode using its eight-character BBC episode ID. Playback resumes from the saved position. Append `?restart=1` to start at the beginning.
+
 ## Download and install
 
 **[Download Beeb for Android TV 0.1.6 — Hotfix](https://github.com/usefulappmaker/beeb-android/releases/tag/v0.1.6)** — signed APK, source and release notes.
