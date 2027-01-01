@@ -86,6 +86,8 @@ Local debug builds in this checkout now use the dedicated key. Only build truste
 
 ### Approving a signing request
 
+Merging a PR does not approve signing or start a new build. If **Verify Beeb Preview** passed and **Sign Beeb Preview** is waiting, open the original PR run and check the tested commit. After reviewing it, choose **Review deployments → development-signing → Approve and deploy** to sign that build. This authorises use of the Preview key. It does not install anything on a device.
+
 Every manual build and eligible internal PR requires a separate **Review deployments** approval for persistent signing. The build can finish without access to the environment. Check the run, actor, source, exact tested commit and complete diff, including all workflows. For PRs review the proposed merge and the head revision. Reject unfamiliar jobs and never approve an altered signing job. A signed APK can replace an existing Preview and access its app data. The transfer expires after one day. Start a new build if it expires.
 
 Only approve the **Sign Beeb Preview** job from the reviewed workflow. Compare the run's workflow with the pinned revision before approval, for example with `git diff TRUSTED_SHA TESTED_SHA -- .github/workflows/` after fetching both commits. To adopt a reviewed workflow update, re-run setup with `--github` from the new pushed revision. The signer's own comparison is a secondary check. A modified workflow could remove that check or request the same environment from another job. GitHub's required reviewer is the independent control. Limit repository write access and protect workflow changes.
