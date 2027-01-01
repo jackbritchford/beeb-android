@@ -2,6 +2,7 @@
 package org.beebplayer.android
 
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.doOnLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import android.app.AlertDialog
@@ -259,25 +260,74 @@ class MainActivity : ComponentActivity() {
         }
         setOnClickListener { action() }
     }
-    private fun browse() {
-        returnScreen = { browse() }; reset("Browse")
-        content.addView(label("Discover",22f))
-        content.addView(discoveryText("4K UHD   ›") { uhdCatalogue() },LinearLayout.LayoutParams(-1,dp(58)))
-        content.addView(label("Categories",22f))
-        val categoriesHost=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
-        content.addView(categoriesHost)
-        content.addView(label("A–Z",22f).apply { setPadding(0,dp(22),0,dp(10)) })
-        val line=LinearLayout(this)
-        (listOf("0-9")+('a'..'z').map(Char::toString)).forEach { letter ->
-            line.addView(discoveryText(letter.uppercase()) { page(letter,false,1) },LinearLayout.LayoutParams(if(letter=="0-9")dp(74) else dp(52),dp(50)))
+    private data class BrowsePosition(
+        val key: String, val horizontal: Int, val vertical: Int, val categories: List<Pair<String, String>>?
+    )
+
+    private fun browse() = browse(null)
+
+    private fun browse(position: BrowsePosition?) {
+        returnScreen = { browse(position) }
+        val screen = reset("Browse")
+        val vertical = body.parent as ScrollView
+        val letters = HorizontalScrollView(this)
+        var directory = position?.categories
+
+        fun choice(key: String, title: String, action: () -> Unit): TextView {
+            val item = discoveryText(title) {
+                val selected = BrowsePosition(key, letters.scrollX, vertical.scrollY, directory)
+                backStack.add { browse(selected) }
+                action()
+            }
+            if (key == position?.key) {
+                // The category rows can lay out before the A–Z rail has a scroll range.
+                letters.doOnLayout {
+                    if (generation == screen) {
+                        item.requestFocus()
+                        letters.scrollTo(position.horizontal, 0)
+                        vertical.scrollTo(0, position.vertical)
+                    }
+                }
+            }
+            return item
         }
-        content.addView(HorizontalScrollView(this).apply { addView(line) })
-        val id=generation
-        io.execute { val result=runCatching { api.genres() }; main.post { if(generation==id && !isDestroyed) result.fold({ categories ->
-            categories.chunked(3).forEach { group -> val row=LinearLayout(this); group.forEach { (key,title) ->
-                row.addView(discoveryText(title) { page(key,true,1) },LinearLayout.LayoutParams(0,dp(54),1f).apply { marginEnd=dp(14) })
-            }; repeat(3-group.size) { row.addView(View(this),LinearLayout.LayoutParams(0,1,1f)) }; categoriesHost.addView(row) }
-        },{ categoriesHost.addView(label("Categories unavailable. A–Z and 4K UHD are still available.",16f,true)) }) } }
+
+        content.addView(label("Discover", 22f))
+        content.addView(choice("uhd", "4K UHD   ›") { uhdCatalogue() }, LinearLayout.LayoutParams(-1, dp(58)))
+        content.addView(label("Categories", 22f))
+        val categoriesHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(categoriesHost)
+        content.addView(label("A–Z", 22f).apply { setPadding(0, dp(22), 0, dp(10)) })
+        val line = LinearLayout(this)
+        for (letter in listOf("0-9") + ('a'..'z').map(Char::toString)) {
+            val item = choice("letter/$letter", letter.uppercase()) { page(letter, false, 1) }
+            line.addView(item, LinearLayout.LayoutParams(dp(if (letter == "0-9") 74 else 52), dp(50)))
+        }
+        letters.addView(line)
+        content.addView(letters)
+
+        fun showCategories(categories: List<Pair<String, String>>) {
+            directory = categories
+            for (group in categories.chunked(3)) {
+                val row = LinearLayout(this)
+                for ((key, title) in group) {
+                    val item = choice("category/$key", title) { page(key, true, 1) }
+                    row.addView(item, LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginEnd = dp(14) })
+                }
+                repeat(3 - group.size) { row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+                categoriesHost.addView(row)
+            }
+        }
+
+        val saved = directory
+        if (saved != null) showCategories(saved) else io.execute {
+            val result = runCatching { api.genres() }
+            main.post {
+                if (generation == screen && !isDestroyed) result.fold(::showCategories) {
+                    categoriesHost.addView(label("Categories unavailable. A–Z and 4K UHD are still available.", 16f, true))
+                }
+            }
+        }
     }
     private fun uhdCatalogue() {
         if(backStack.isEmpty()) backStack.add { browse() }
@@ -371,10 +421,45 @@ class MainActivity : ComponentActivity() {
     }
     private fun page(key: String, category: Boolean, number: Int) {
         if (backStack.isEmpty()) backStack.add { browse() }
-        returnScreen = { page(key, category, number) }
         load(key.replaceFirstChar(Char::uppercase), { api.page(key, category, number) }) { result ->
-            val bar = LinearLayout(this); if (number > 1) bar.addView(button("‹ Previous") { page(key, category, number - 1) }); bar.addView(label("  Page $number / ${result.totalPages}  ", 18f)); if (number < result.totalPages) bar.addView(button("Next ›") { page(key, category, number + 1) }); content.addView(bar)
-            grid(result.shows, ::openShow)
+            showPage(key, category, result)
+        }
+    }
+
+    private fun showPage(key: String, category: Boolean, result: Page, selected: Int = 0, offset: Int = 0) {
+        val number = result.number
+        fun controls() = LinearLayout(this).apply {
+            if (number > 1) addView(button("‹ Previous") { page(key, category, number - 1) })
+            addView(label("  Page $number / ${result.totalPages}  ", 18f))
+            if (number < result.totalPages) addView(button("Next ›") { page(key, category, number + 1) })
+        }
+
+        val scroll = body.parent as ScrollView
+        grid(result.shows) { show ->
+            // Keep one page of metadata, without holding its artwork or view hierarchy.
+            val index = result.shows.indexOf(show)
+            val position = scroll.scrollY
+            returnScreen = {
+                reset(key.replaceFirstChar(Char::uppercase))
+                showPage(key, category, result, index, position)
+            }
+            openShow(show)
+        }
+        val target = content.getFocusables(View.FOCUS_FORWARD).getOrNull(selected)
+        val top = controls()
+        content.addView(top, 0)
+        if (result.shows.isEmpty()) {
+            content.addView(label("No programmes on this page.", 18f, true))
+        } else if (result.totalPages > 1 && content.childCount > 2) {
+            content.addView(controls())
+        }
+
+        val screen = generation
+        content.post {
+            if (generation == screen) {
+                (target ?: top.getFocusables(View.FOCUS_FORWARD).firstOrNull())?.requestFocus()
+                scroll.scrollTo(0, offset)
+            }
         }
     }
     private fun openShow(show: Programme) {
