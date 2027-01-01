@@ -263,6 +263,8 @@ class MainActivity : ComponentActivity() {
         returnScreen = { browse() }; reset("Browse")
         content.addView(label("Discover",22f))
         content.addView(discoveryText("4K UHD   ›") { uhdCatalogue() },LinearLayout.LayoutParams(-1,dp(58)))
+        content.addView(discoveryText("Channels   ›") { browseChannels(api::channelDirectory, api::channelPage) },
+            LinearLayout.LayoutParams(-1, dp(58)))
         content.addView(label("Categories",22f))
         val categoriesHost=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         content.addView(categoriesHost)
@@ -279,6 +281,34 @@ class MainActivity : ComponentActivity() {
             }; repeat(3-group.size) { row.addView(View(this),LinearLayout.LayoutParams(0,1,1f)) }; categoriesHost.addView(row) }
         },{ categoriesHost.addView(label("Categories unavailable. A–Z and 4K UHD are still available.",16f,true)) }) } }
     }
+    internal fun browseChannels(directory: () -> List<Channel>, lookup: (String, Int) -> Page) {
+        if (backStack.isEmpty()) backStack.add { browse() }
+        load("Channels", directory) { channels ->
+            fun render(selected: String?) {
+                if (channels.isEmpty()) content.addView(label("No TV channels available.", 18f, true))
+                channels.chunked(3).forEach { group ->
+                    val row = LinearLayout(this)
+                    group.forEach { channel ->
+                        val choice = discoveryText(channel.name) {
+                            backStack.add {
+                                reset("Channels")
+                                render(channel.id)
+                            }
+                            showProgrammePages(channel.name, false, 1) { number, _ -> lookup(channel.id, number) }
+                        }
+                        row.addView(choice, LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginEnd = dp(14) })
+                        if (channel.id == (selected ?: channels.first().id)) {
+                            choice.post { if (choice.isAttachedToWindow) choice.requestFocus() }
+                        }
+                    }
+                    repeat(3 - group.size) { row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+                    content.addView(row)
+                }
+            }
+            render(null)
+        }
+    }
+
     private fun uhdCatalogue() {
         if(backStack.isEmpty()) backStack.add { browse() }
         returnScreen={ uhdCatalogue() }; reset("4K UHD")
