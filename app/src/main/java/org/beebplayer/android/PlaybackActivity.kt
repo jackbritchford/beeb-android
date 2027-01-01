@@ -56,6 +56,9 @@ class PlaybackActivity : ComponentActivity() {
     private var source: Stream? = null
     private var alive = true
     private var fallback = false
+    private var retryDialog: AlertDialog? = null
+    private var startOnResume = false
+    private var playWhenRestored = true
     private var resume = 0L
     private var temporaryUntil = -1L
     private var originalTextParameters: androidx.media3.common.TrackSelectionParameters? = null
@@ -85,6 +88,7 @@ class PlaybackActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        playWhenRestored = savedInstanceState?.getBoolean("playWhenReady", true) ?: true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         api = BbcApi(this); store = LocalStore(this)
         episode = intent.getStringExtra("episode")?.let { Programme.restore(JSONObject(it)) }
@@ -125,10 +129,16 @@ class PlaybackActivity : ComponentActivity() {
                 if (!settingTemporaryCaptions && temporaryUntil >= 0) { originalTextParameters = null; temporaryUntil = -1 }
             }
             override fun onPlayerError(error: PlaybackException) {
+                if (player.currentMediaItem != null && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                    playWhenRestored = player.playWhenReady
+                }
                 playerFailure = error.errorCodeName
                 failureDetail = (error.cause as? androidx.media3.exoplayer.ExoTimeoutException)?.let { "timeout operation ${it.timeoutOperation}" } ?: error.cause?.javaClass?.simpleName.orEmpty()
                 if (source?.uhd == true && !fallback && episode != null) { fallback = true; resume = player.currentPosition; resolve(false) }
-                else { status.text = "Playback unavailable: ${error.errorCodeName}\n${error.cause?.message.orEmpty()}\nPress Back to return."; status.visibility = View.VISIBLE; extras.show() }
+                else {
+                    if (episode != null && player.duration > 0) resume = player.currentPosition.coerceAtLeast(0L)
+                    offerRetry("Playback stopped (${error.errorCodeName}).") { resolve(!fallback) }
+                }
                 diagnostic("error-${error.errorCodeName}")
             }
         })
@@ -142,17 +152,49 @@ class PlaybackActivity : ComponentActivity() {
             }
         }
     }
-    private fun resolve(allowUhd: Boolean) {
-        status.text = if (fallback) "UHD could not play. Trying HD…" else "Finding the best available stream…"; status.visibility = View.VISIBLE
+    private fun findStream(allowUhd: Boolean): Stream {
+        if (BuildConfig.DEBUG && intent.hasExtra("testStream")) {
+            val url = intent.getStringExtra("testStream")!!
+            require(url.startsWith("https://"))
+            return Stream(url, caption = intent.getStringExtra("testCaption").orEmpty())
+        }
+        return episode?.let { api.stream(it, allowUhd && supportsUhd()) }
+            ?: api.live(intent.getStringExtra("channel") ?: error("Missing episode"))
+    }
+
+    internal fun resolve(allowUhd: Boolean, lookup: (Boolean) -> Stream = ::findStream) {
+        status.text = if (fallback) "UHD could not play. Trying HD…" else "Finding the best available stream…"
+        status.visibility = View.VISIBLE
         io.execute {
-            val result = runCatching {
-                if (BuildConfig.DEBUG && intent.hasExtra("testStream")) {
-                    val url = intent.getStringExtra("testStream")!!; require(url.startsWith("https://")); Stream(url, caption = intent.getStringExtra("testCaption").orEmpty())
-                } else episode?.let { api.stream(it, allowUhd && supportsUhd()) } ?: api.live(intent.getStringExtra("channel") ?: error("Missing episode"))
+            val result = runCatching { lookup(allowUhd) }
+            main.post {
+                if (!alive || isFinishing) return@post
+                result.fold(::prepare) { error ->
+                    val message = if (error is java.io.IOException) "Could not reach the stream service. Check your connection."
+                        else "This stream is currently unavailable."
+                    offerRetry(message) { resolve(allowUhd, lookup) }
+                    diagnostic("lookup-failed")
+                }
             }
-            main.post { if (alive) result.fold(::prepare) { error -> status.text = error.message ?: "Stream lookup failed"; extras.show(); diagnostic("lookup-failed") } }
         }
     }
+
+    private fun offerRetry(message: String, retry: () -> Unit) {
+        if (!alive || isFinishing || retryDialog?.isShowing == true) return
+        status.visibility = View.GONE
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Playback unavailable")
+            .setMessage(message)
+            .setPositiveButton("Retry") { _, _ -> retry() }
+            .setNegativeButton("Back") { _, _ -> finish() }
+            .setOnCancelListener { finish() }
+            .create()
+        retryDialog = dialog
+        dialog.setOnDismissListener { if (retryDialog === dialog) retryDialog = null }
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus()
+    }
+
     private fun prepare(stream: Stream) {
         playerFailure = ""
         source = stream
@@ -170,7 +212,9 @@ class PlaybackActivity : ComponentActivity() {
         // Live starts at the live edge. Passing the VOD resume value (zero) seeks into the DVR window.
         val startPosition = if (episode == null && !(BuildConfig.DEBUG && intent.hasExtra("testStream"))) C.TIME_UNSET else resume
         player.setMediaSource(factory.createMediaSource(media), startPosition)
-        player.prepare(); player.playWhenReady = true
+        startOnResume = playWhenRestored && !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        player.playWhenReady = playWhenRestored && !startOnResume
+        player.prepare()
         val manager = getSystemService(CAPTIONING_SERVICE) as android.view.accessibility.CaptioningManager
         applyCaptionAppearance()
         if (manager.isEnabled) player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredTextLanguage(manager.locale?.language ?: "en").setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
@@ -187,7 +231,15 @@ class PlaybackActivity : ComponentActivity() {
             setFractionalTextSize(.040f * captionManager.fontScale)
         }
     }
-    override fun onResume() { super.onResume(); applyCaptionAppearance(); extras.overlay?.setActive(true) }
+    override fun onResume() {
+        super.onResume()
+        applyCaptionAppearance()
+        extras.overlay?.setActive(true)
+        if (startOnResume) {
+            startOnResume = false
+            player.play()
+        }
+    }
     private fun supportsUhd(): Boolean = UhdSupport.inspect(this).supported
     private fun badge() { extras.update(currentSkip, next) }
     private fun playNext() {
@@ -215,13 +267,20 @@ class PlaybackActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         // Stream lookup can still be pending when Android recreates this activity.
         outState.putLong("position", if (player.currentMediaItem == null) resume else player.currentPosition)
+        val active = player.currentMediaItem != null &&
+            lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        outState.putBoolean("playWhenReady", if (active) player.playWhenReady else playWhenRestored)
     }
     override fun onPause() {
         extras.overlay?.setActive(false)
-        if (::player.isInitialized) { save(); player.pause() }
+        if (::player.isInitialized) {
+            if (player.currentMediaItem != null) playWhenRestored = player.playWhenReady
+            save()
+            player.pause()
+        }
         super.onPause()
     }
-    override fun onDestroy() { alive = false; main.removeCallbacksAndMessages(null); io.shutdownNow(); captionManager.removeCaptioningChangeListener(captionListener); extras.dispose(); player.release(); super.onDestroy() }
+    override fun onDestroy() { alive = false; retryDialog?.dismiss(); main.removeCallbacksAndMessages(null); io.shutdownNow(); captionManager.removeCaptioningChangeListener(captionListener); extras.dispose(); player.release(); super.onDestroy() }
     private fun handlePlaybackKey(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_MENU) {
             if (extras.overlay?.handleMenuKey(event) == true) return true
