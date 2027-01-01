@@ -1,0 +1,6 @@
+<resources>
+    <item name="search_query" type="id" />
+    <item name="search_sort" type="id" />
+    <item name="search_uhd_filter" type="id" />
+    <item name="search_voice" type="id" />
+</resources>

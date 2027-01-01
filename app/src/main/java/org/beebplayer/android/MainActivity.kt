@@ -102,8 +102,25 @@ class MainActivity : ComponentActivity() {
         val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(8), dp(10), dp(30)); clipChildren = false }
         scroll.addView(body); root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(24) }); setContentView(root)
-        if (!handleLaunch(intent)) home()
+        val savedSearch = savedInstanceState?.getBundle("search")
+        if (savedSearch != null) {
+            searchQuery = savedSearch.getString("query").orEmpty().take(200)
+            searchOrder = CatalogueSearch.Order.entries.firstOrNull { it.name == savedSearch.getString("order") }
+                ?: CatalogueSearch.Order.BEST_MATCH
+            searchUhdOnly = savedSearch.getBoolean("uhdOnly")
+            search()
+        } else if (!handleLaunch(intent)) home()
         io.execute { LiveHomeChannels.refreshIfNeeded(this) }
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (searchInput != null) {
+            outState.putBundle("search", Bundle().apply {
+                putString("query", searchQuery)
+                putString("order", searchOrder.name)
+                putBoolean("uhdOnly", searchUhdOnly)
+            })
+        }
+        super.onSaveInstanceState(outState)
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); handleLaunch(intent) }
     private fun handleLaunch(incoming: Intent): Boolean {
@@ -311,7 +328,7 @@ class MainActivity : ComponentActivity() {
         currentTab="Search"; returnScreen={ search() }; reset("Search")
         val bar=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(dp(10),dp(3),dp(10),dp(3)); background=GradientDrawable().apply { setColor(0xFF24212B.toInt());cornerRadius=dp(30).toFloat() } }
         val field=EditText(this).apply {
-            id = View.generateViewId()
+            id = R.id.search_query
             hint="Search programmes";textSize=20f;setTextColor(Color.WHITE);setHintTextColor(0xFFAAA9B2.toInt())
             setSingleLine(true);inputType=InputType.TYPE_CLASS_TEXT;imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             filters=arrayOf(android.text.InputFilter.LengthFilter(200));background=null;setPadding(dp(16),dp(12),dp(16),dp(12));setText(searchQuery)
@@ -319,6 +336,7 @@ class MainActivity : ComponentActivity() {
         tabViews["Search"]?.nextFocusDownId = field.id
         bar.addView(field,LinearLayout.LayoutParams(0,dp(58),1f))
         val mic=ImageButton(this).apply {
+            id = R.id.search_voice
             contentDescription="Search by voice";setImageResource(R.drawable.search_mic);imageTintList=android.content.res.ColorStateList.valueOf(Color.WHITE)
             setPadding(dp(14),dp(14),dp(14),dp(14));isFocusable=true
             background=GradientDrawable().apply { shape=GradientDrawable.OVAL;setColor(0xFF393340.toInt()) }
@@ -387,6 +405,7 @@ class MainActivity : ComponentActivity() {
         field.setOnKeyListener { _, key, event ->
             key == KeyEvent.KEYCODE_DPAD_UP && event.action == KeyEvent.ACTION_DOWN && sort.requestFocus()
         }
+        sort.id = R.id.search_sort
         sort.nextFocusDownId = field.id
         pageHeader.addView(sort)
         lateinit var filter: Button
@@ -395,6 +414,7 @@ class MainActivity : ComponentActivity() {
             filter.text = filterLabel()
             render()
         }
+        filter.id = R.id.search_uhd_filter
         pageHeader.addView(filter, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) })
         field.addTextChangedListener(object:android.text.TextWatcher {
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit

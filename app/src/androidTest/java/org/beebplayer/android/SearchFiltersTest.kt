@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
+import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -28,6 +29,37 @@ class SearchFiltersTest {
             Thread.sleep(80)
         }
         error("Timed out waiting for $description")
+    }
+
+    @Test fun queryOrderAndFilterSurviveActivityRecreation() {
+        val intent = Intent(ins.targetContext, MainActivity::class.java).setAction(Intent.ACTION_APPLICATION_PREFERENCES)
+        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            lateinit var activity: MainActivity
+            scenario.onActivity {
+                activity = it
+                views(it.window.decorView).single { v -> v.contentDescription == "Search" }.performClick()
+                val field = views(it.window.decorView).filterIsInstance<EditText>().single()
+                field.setText("Planet")
+                views(it.window.decorView).filterIsInstance<TextView>().single { v -> v.text == "Sort: Best match" }.performClick()
+            }
+            await("sort dialog") { !activity.hasWindowFocus() }
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+            await("title order") { views(activity.window.decorView).filterIsInstance<TextView>().any { it.text == "Sort: A–Z" } }
+            scenario.onActivity {
+                val filter = views(it.window.decorView).filterIsInstance<TextView>().single { v -> v.text == "4K only: Off" }
+                filter.requestFocus()
+                filter.performClick()
+            }
+            scenario.recreate()
+            scenario.onActivity { activity = it }
+            await("restored filtered Planet results") {
+                val labels = views(activity.window.decorView).filterIsInstance<TextView>()
+                labels.filterIsInstance<EditText>().singleOrNull()?.text.toString() == "Planet" &&
+                    labels.any { it.text == "Sort: A–Z" } && (activity.currentFocus as? TextView)?.text == "4K only: On" &&
+                    labels.any { it !is EditText && it.text.toString().contains("for “Planet”") }
+            }
+        }
     }
 
     @Test fun remoteSortAndFilterSearchResults() {
