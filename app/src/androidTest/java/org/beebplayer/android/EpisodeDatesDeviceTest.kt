@@ -59,7 +59,7 @@ class EpisodeDatesDeviceTest {
                 scenario.recreate()
                 settingsLabel("Episode dates: Both dates", false)
                 val episode = Programme("m0000001", "Archive fixture", duration = "30 min", date = "2024-07-19",
-                    firstBroadcast = "1997-03-12")
+                    firstBroadcast = "1997-03-12", uhd = true, hdr = true)
                 scenario.onActivity { activity ->
                     MainActivity::class.java.getDeclaredMethod("episode", Programme::class.java, Programme::class.java)
                         .apply { isAccessible = true }.invoke(activity, episode, null)
@@ -70,6 +70,16 @@ class EpisodeDatesDeviceTest {
                         description.contains("30 min") && description.contains("Released 19 Jul 2024") &&
                             description.contains("First broadcast 12 Mar 1997")
                     } == true
+                }
+                scenario.onActivity { activity ->
+                    val panel = MainActivity::class.java.getDeclaredField("episodePanel").apply { isAccessible = true }
+                        .get(activity) as android.app.Dialog
+                    val meta = views(panel.window!!.decorView).filterIsInstance<TextView>()
+                        .single { it.text.contains("First broadcast") }
+                    val layout = checkNotNull(meta.layout)
+                    assertEquals(meta.text.length, layout.getLineEnd(layout.lineCount - 1))
+                    assertEquals(0, layout.getEllipsisCount(layout.lineCount - 1))
+                    assertTrue(meta.text.contains("4K HDR available"))
                 }
                 ins.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                 settingsLabel("Episode dates: Both dates", false)
