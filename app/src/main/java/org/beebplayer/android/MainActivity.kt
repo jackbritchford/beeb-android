@@ -496,7 +496,53 @@ class MainActivity : ComponentActivity() {
     }
     private fun play(p: Programme, next: Programme?, restart: Boolean) { startActivity(Intent(this, PlaybackActivity::class.java).putExtra("episode", p.json().toString()).putExtra("next", next?.json()?.toString()).putExtra("restart", restart)) }
     private fun saved() { returnScreen = { saved() }; reset("Saved programmes"); val items = store.saved(); if (items.isEmpty()) content.addView(label("Save a programme from its episode page.", 20f, true)); grid(items, ::openShow) }
-    private fun live() { returnScreen = { live() }; load("Live", { api.channels() }) { channels -> grid(channels.map { Programme(it.id, it.title, it.name, image = it.image) }) { p -> startActivity(Intent(this, PlaybackActivity::class.java).putExtra("channel", p.id).putExtra("title", p.title + " · " + p.subtitle)) } } }
+    private fun live() {
+        returnScreen = { live() }
+        load("Live", { api.channels() }) { channels ->
+            if (channels.isEmpty()) {
+                content.addView(label("No live channels available.", 20f))
+                return@load
+            }
+            fun render() {
+                val favourites = store.favouriteChannels()
+                content.removeAllViews()
+                val ordered = channels.sortedByDescending { it.id in favourites }
+                val cards = ordered.map { channel ->
+                    val name = if (channel.id in favourites) "★ ${channel.name}" else channel.name
+                    Programme(channel.id, channel.title, name, image = channel.image)
+                }
+                grid(cards) { programme ->
+                    val channel = channels.first { it.id == programme.id }
+                    startActivity(Intent(this, PlaybackActivity::class.java)
+                        .putExtra("channel", channel.id)
+                        .putExtra("title", "${channel.title} · ${channel.name}"))
+                }
+            }
+            pageHeader.addView(button("Favourites") {
+                chooseFavouriteChannels(channels) {
+                    render()
+                    content.getFocusables(View.FOCUS_FORWARD).firstOrNull()?.requestFocus()
+                }
+            })
+            render()
+        }
+    }
+
+    private fun chooseFavouriteChannels(channels: List<Channel>, onSaved: () -> Unit) {
+        val selected = store.favouriteChannels().toMutableSet()
+        val checked = BooleanArray(channels.size) { channels[it].id in selected }
+        AlertDialog.Builder(this).setTitle("Show these channels first")
+            .setMultiChoiceItems(channels.map { it.name }.toTypedArray(), checked) { _, index, enabled ->
+                val id = channels[index].id
+                if (enabled) selected.add(id) else selected.remove(id)
+            }
+            .setPositiveButton("Save") { _, _ ->
+                store.favouriteChannels(selected)
+                onSaved()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
     private fun saveBackupToDownloads(bytes: ByteArray) {
         if (android.os.Build.VERSION.SDK_INT < 29) {
             pendingBackup = bytes

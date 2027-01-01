@@ -16,6 +16,13 @@ class LocalStore(context: Context) {
     private val prefs = context.getSharedPreferences("BeebLocal", Context.MODE_PRIVATE)
     fun saved(): List<Programme> = runCatching { JSONArray(prefs.getString("saved", "[]")).objects().map(Programme::restore) }.getOrDefault(emptyList())
     fun isSaved(p: Programme) = saved().any { it.id == p.id }
+
+    fun favouriteChannels(): Set<String> = prefs.getStringSet("favouriteChannels", emptySet()).orEmpty()
+
+    fun favouriteChannels(ids: Set<String>) {
+        prefs.edit().putStringSet("favouriteChannels", ids.toSet()).apply()
+    }
+
     fun toggle(p: Programme) {
         val all = saved().toMutableList(); if (!all.removeAll { it.id == p.id }) all.add(0, p)
         prefs.edit().putString("saved", JSONArray(all.map { it.json() }).toString()).apply()
