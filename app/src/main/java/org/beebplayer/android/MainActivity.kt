@@ -272,12 +272,30 @@ class MainActivity : ComponentActivity() {
             line.addView(discoveryText(letter.uppercase()) { page(letter,false,1) },LinearLayout.LayoutParams(if(letter=="0-9")dp(74) else dp(52),dp(50)))
         }
         content.addView(HorizontalScrollView(this).apply { addView(line) })
-        val id=generation
-        io.execute { val result=runCatching { api.genres() }; main.post { if(generation==id && !isDestroyed) result.fold({ categories ->
-            categories.chunked(3).forEach { group -> val row=LinearLayout(this); group.forEach { (key,title) ->
-                row.addView(discoveryText(title) { page(key,true,1) },LinearLayout.LayoutParams(0,dp(54),1f).apply { marginEnd=dp(14) })
-            }; repeat(3-group.size) { row.addView(View(this),LinearLayout.LayoutParams(0,1,1f)) }; categoriesHost.addView(row) }
-        },{ categoriesHost.addView(label("Categories unavailable. A–Z and 4K UHD are still available.",16f,true)) }) } }
+        fun addRows(entries: List<Pair<String, String>>) {
+            for (group in entries.chunked(3)) {
+                val row = LinearLayout(this)
+                for ((key, title) in group) {
+                    val choice = discoveryText(title) { page(key, true, 1, title) }
+                    row.addView(choice, LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginEnd = dp(14) })
+                }
+                repeat(3 - group.size) { row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+                categoriesHost.addView(row)
+            }
+        }
+        val screen = generation
+        io.execute {
+            val result = runCatching { api.browseCategories() }
+            main.post {
+                if (generation == screen && !isDestroyed) result.fold({ categories ->
+                    addRows(categories.genres)
+                    if (categories.nations.isNotEmpty()) {
+                        categoriesHost.addView(label("Nations", 22f))
+                        addRows(categories.nations)
+                    }
+                }, { categoriesHost.addView(label("Categories unavailable. A–Z and 4K UHD are still available.", 16f, true)) })
+            }
+        }
     }
     private fun uhdCatalogue() {
         if(backStack.isEmpty()) backStack.add { browse() }
@@ -369,11 +387,11 @@ class MainActivity : ComponentActivity() {
         content.addView(discoveryText("Refresh catalogue") { refreshCatalogue(status,true) { render() } })
         render();refreshCatalogue(status,false) { render() }
     }
-    private fun page(key: String, category: Boolean, number: Int) {
+    private fun page(key: String, category: Boolean, number: Int, title: String = key.replaceFirstChar(Char::uppercase)) {
         if (backStack.isEmpty()) backStack.add { browse() }
-        returnScreen = { page(key, category, number) }
-        load(key.replaceFirstChar(Char::uppercase), { api.page(key, category, number) }) { result ->
-            val bar = LinearLayout(this); if (number > 1) bar.addView(button("‹ Previous") { page(key, category, number - 1) }); bar.addView(label("  Page $number / ${result.totalPages}  ", 18f)); if (number < result.totalPages) bar.addView(button("Next ›") { page(key, category, number + 1) }); content.addView(bar)
+        returnScreen = { page(key, category, number, title) }
+        load(title, { api.page(key, category, number) }) { result ->
+            val bar = LinearLayout(this); if (number > 1) bar.addView(button("‹ Previous") { page(key, category, number - 1, title) }); bar.addView(label("  Page $number / ${result.totalPages}  ", 18f)); if (number < result.totalPages) bar.addView(button("Next ›") { page(key, category, number + 1, title) }); content.addView(bar)
             grid(result.shows, ::openShow)
         }
     }
