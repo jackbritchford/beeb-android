@@ -3,7 +3,7 @@ name: Beeb — Sign verified Preview
 run-name: Sign Preview build ${{ github.event.workflow_run.id }}
 on:
   workflow_run:
-    workflows: ["Beeb — Development CI"]
+    workflows: ["Beeb — Preview CI"]
     types: [in_progress]
 
 permissions: {}
@@ -47,9 +47,7 @@ jobs:
 
   sign:
     needs: authorize
-    if: github.run_attempt == '1'
-    outputs:
-      download: ${{ steps.upload.outputs.artifact-url }}
+    if: github.run_attempt == '1' && needs.authorize.outputs.artifact != ''
     environment: preview-pr-signing
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -126,7 +124,7 @@ jobs:
             ${{ runner.temp }}/beeb-download/metadata.json
           if-no-files-found: error
           compression-level: 0
-          retention-days: ${{ github.event.workflow_run.event == 'pull_request' && 3 || 7 }}
+          retention-days: 1
 
       - name: Link signed artifact
         env:
