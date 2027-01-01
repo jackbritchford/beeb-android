@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
     private var featureIndex = 0
     private var banner: View? = null
     private var returnScreen: () -> Unit = { home() }
-    private val rotate = object : Runnable { override fun run() { if (currentTab == "Home" && backStack.isEmpty() && !body.hasFocus()) { featureIndex++; renderHome() }; main.postDelayed(this, 8000) } }
+    private val rotate = object : Runnable { override fun run() { if (homeFeed != null && currentTab == "Home" && backStack.isEmpty() && !body.hasFocus()) { featureIndex++; renderHome() }; main.postDelayed(this, 8000) } }
     private val liveRefresh = object : Runnable { override fun run() { if (currentTab == "Live" && backStack.isEmpty()) live(); main.postDelayed(this, 60_000) } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -193,9 +193,32 @@ class MainActivity : ComponentActivity() {
             repeat(columns - group.size) { line.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }; content.addView(line)
         }
     }
-    private fun home() { returnScreen = { home() }; if (homeFeed != null) renderHome() else load("Home", { api.home() }) { homeFeed = it; renderHome() } }
+    private fun home() {
+        returnScreen = { home() }
+        if (homeFeed != null) {
+            renderHome()
+            return
+        }
+        loadHome(api::home)
+    }
+
+    private fun loadHome(fetch: () -> Home) {
+        load("Home", {
+            try {
+                fetch()
+            } catch (error: Exception) {
+                if (store.history().isEmpty()) throw error
+                null
+            }
+        }) { feed ->
+            homeFeed = feed
+            renderHome()
+        }
+    }
     private fun renderHome() {
-        val feed = homeFeed ?: return; reset("Home")
+        reset("Home")
+        val feed = homeFeed ?: Home(emptyList(), emptyList())
+        if (homeFeed == null) content.addView(label("Home recommendations are unavailable.", 18f, true))
         if (feed.features.isNotEmpty()) {
             val panel = FrameLayout(this).apply { isFocusable = true; isFocusableInTouchMode = true }
             // Prefer the artwork ratio, capped to keep the complete card visible on a TV.
