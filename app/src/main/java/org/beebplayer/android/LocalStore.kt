@@ -21,13 +21,32 @@ class LocalStore(context: Context) {
         JSONArray(prefs.getString("history", "[]")).objects().map { j -> Progress(Programme.restore(j.getJSONObject("episode")), j.optJSONObject("next")?.let(Programme::restore), j.optLong("position"), j.optLong("duration"), j.optBoolean("completed"), j.optLong("updated")) }.sortedByDescending { it.updated }
     }.getOrDefault(emptyList())
     fun resume(p: Programme): Long = history().firstOrNull { it.episode.id == p.id && !it.completed }?.position ?: 0
+    fun watchedEpisodes(): Set<String> = prefs.getStringSet("watchedEpisodes", null)
+        ?: history().filter { it.completed }.map { it.episode.id }.toSet()
+
+    fun clearWatchedEpisodes() {
+        prefs.edit().putStringSet("watchedEpisodes", emptySet()).apply()
+    }
+
+    private fun saveHistory(records: List<Progress>, justFinished: String? = null) {
+        val edit = prefs.edit()
+        // Seed older installs before a newer episode replaces their last completed episode.
+        val saved = prefs.getStringSet("watchedEpisodes", null)
+        if (saved == null || justFinished != null && justFinished !in saved) {
+            val watched = saved ?: watchedEpisodes()
+            edit.putStringSet("watchedEpisodes", if (justFinished == null) watched else watched + justFinished)
+        }
+        edit.putString("history", JSONArray(records.map { it.json() }).toString()).apply()
+    }
+
     fun update(p: Programme, next: Programme?, position: Long, duration: Long, ended: Boolean = false) {
         if (position < 5000 && !ended || duration <= 0) return
         val all = history().filterNot { it.episode.showId == p.showId }.toMutableList()
-        all.add(0, Progress(p, next, position.coerceAtMost(duration), duration, Parsing.finished(position, duration, ended), System.currentTimeMillis()))
-        prefs.edit().putString("history", JSONArray(all.take(40).map { it.json() }).toString()).apply()
+        val completed = Parsing.finished(position, duration, ended)
+        all.add(0, Progress(p, next, position.coerceAtMost(duration), duration, completed, System.currentTimeMillis()))
+        saveHistory(all.take(40), p.id.takeIf { completed })
     }
-    fun remove(showId: String) { prefs.edit().putString("history", JSONArray(history().filterNot { it.episode.showId == showId }.map { it.json() }).toString()).apply() }
+    fun remove(showId: String) { saveHistory(history().filterNot { it.episode.showId == showId }) }
     fun autoCaptions() = prefs.getBoolean("captionsOnRewind", true)
     fun autoCaptions(value: Boolean) { prefs.edit().putBoolean("captionsOnRewind", value).apply() }
 }
