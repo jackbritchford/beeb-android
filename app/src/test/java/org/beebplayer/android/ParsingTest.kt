@@ -15,6 +15,15 @@ class ParsingTest {
         assertFalse(Programme.episode(first).hdr)
         assertEquals(Programme.episode(first), Programme.restore(Programme.episode(first).json()))
     }
+    @Test fun catalogueSearchFindsShowsWithOnlyShortSynopses() {
+        val descriptions = JSONObject().put("medium", " ").put("small", "Searching for a meteorite")
+        val row = JSONObject().put("id", "m0000001").put("title", "Night sky").put("synopses", descriptions)
+        val show = Programme.show(row)
+        assertEquals(listOf(show), CatalogueSearch.search(CatalogueSearch.index(listOf(show)), "meteorite"))
+        descriptions.put("medium", "An extended description")
+        assertEquals("An extended description", Programme.show(row).summary)
+    }
+
     @Test fun bannerAvoidsLogosAndHandlesQuotedBraces() {
         val episode = JSONObject("""{"id":"m0000001","tleo":{"id":"m0000011"},"title":{"default":"Example } title"},"synopsis":{"small":"A \\\"quoted\\\" story"},"image":{"promotional":"https://example.org/{recipe}/plain.jpg","promotionalWithLogo":"https://example.org/logo.jpg"}}""")
         val state = JSONObject().put("bundles", JSONArray().put(JSONObject().put("id", "editorial").put("title", JSONObject().put("default", "New")).put("entities", JSONArray().put(JSONObject().put("episode", episode)))))
