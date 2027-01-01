@@ -113,6 +113,43 @@ class RefreshFocusTest {
         }
     }
 
+    @Test fun backReturnsToTheChosenProgrammeInTheSameHomeRow() = withScreen { activity ->
+        val programmes = (1..12).map { number -> Programme("b%07d".format(number), "Programme $number") }
+        val feed = Home(emptyList(), listOf("First row" to programmes, "Second row" to programmes))
+        fun rails() = (0 until content(activity).childCount).map { content(activity).getChildAt(it) }
+            .filterIsInstance<android.widget.HorizontalScrollView>()
+        fun lastRow() = rails().last().getChildAt(0) as ViewGroup
+        ins.runOnMainSync {
+            activityClass.getDeclaredField("homeFeed").apply { isAccessible = true }.set(activity, feed)
+            activityClass.getDeclaredMethod("home").apply { isAccessible = true }.invoke(activity)
+        }
+        ins.waitForIdleSync()
+        ins.runOnMainSync { assertTrue(lastRow().getChildAt(8).requestFocus()) }
+        ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+        ins.waitForIdleSync()
+        var offset = 0
+        ins.runOnMainSync {
+            assertSame(lastRow().getChildAt(9), activity.currentFocus)
+            rails().last().scrollTo(rails().last().width * 2, 0)
+            offset = rails().last().scrollX
+            assertTrue(offset > 0)
+        }
+        ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        ins.waitForIdleSync()
+        ins.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        val deadline = android.os.SystemClock.uptimeMillis() + 5000
+        do {
+            var restored = false
+            ins.runOnMainSync {
+                if (rails().isNotEmpty()) restored = activity.currentFocus === lastRow().getChildAt(9) &&
+                    rails().last().scrollX == offset
+            }
+            if (restored) return@withScreen
+            android.os.SystemClock.sleep(50)
+        } while (android.os.SystemClock.uptimeMillis() < deadline)
+        fail("Back lost the selected card or horizontal position in the second Home row")
+    }
+
     @Test fun rotationChangesHeadlineWithoutReplacingHomeRows() = withScreen { activity ->
         ins.runOnMainSync {
             val features = listOf("First", "Second").map { Feature(Programme(it, it), "", it, "") }

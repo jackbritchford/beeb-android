@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.beebplayer.android
 
+import androidx.core.view.doOnLayout
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -211,11 +212,15 @@ class MainActivity : ComponentActivity() {
         }
         setOnClickListener { action() }
     }
-    private fun row(title: String, programmes: List<Programme>, onSelect: (Programme) -> Unit) {
+    private fun homeRow(index: Int, title: String, programmes: List<Programme>) {
         if (programmes.isEmpty()) return
         content.addView(label(title, 24f))
         val line = LinearLayout(this).apply { clipChildren = false; setPadding(dp(5), dp(5), dp(5), dp(10)) }
-        programmes.forEach { p -> line.addView(card(p) { onSelect(p) }, LinearLayout.LayoutParams(dp(250), -2).apply { marginEnd = dp(16) }) }
+        programmes.forEach { programme ->
+            val key = "row/$index/${programme.id}"
+            val item = card(programme) { openHomeShow(programme, key) }.apply { tag = key }
+            line.addView(item, LinearLayout.LayoutParams(dp(250), -2).apply { marginEnd = dp(16) })
+        }
         content.addView(HorizontalScrollView(this).apply { clipToPadding = false; addView(line) })
     }
     private fun grid(items: List<Programme>, onSelect: (Programme) -> Unit) {
@@ -231,6 +236,26 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun home() { returnScreen = { home() }; if (homeFeed != null) renderHome() else load("Home", { api.home() }) { homeFeed = it; renderHome() } }
+    private fun openHomeShow(show: Programme, key: String) {
+        fun rail(item: View?) = (item?.parent?.parent as? HorizontalScrollView)
+        val x = rail(content.findViewWithTag<View>(key))?.scrollX ?: 0
+        val y = (body.parent as ScrollView).scrollY
+        returnScreen = {
+            returnScreen = { home() }
+            renderHome()
+            val screen = generation
+            content.doOnLayout { layout ->
+                if (generation == screen) {
+                    val item = layout.findViewWithTag<View>(key)
+                    (item ?: tabViews["Home"])?.requestFocus()
+                    rail(item)?.scrollTo(x, 0)
+                    (body.parent as ScrollView).scrollTo(0, y)
+                }
+            }
+        }
+        openShow(show)
+    }
+
     private fun renderHome() {
         val feed = homeFeed ?: return; reset("Home")
         if (feed.features.isNotEmpty()) {
@@ -265,7 +290,8 @@ class MainActivity : ComponentActivity() {
                     true
                 } else false
             }
-            panel.setOnClickListener { openShow(feed.features[Math.floorMod(featureIndex, feed.features.size)].show) }
+            panel.tag = "featured"
+            panel.setOnClickListener { openHomeShow(feed.features[Math.floorMod(featureIndex, feed.features.size)].show, "featured") }
             updateFeature()
             content.addView(panel)
             if (feed.features.size > 1) advanceBanner = { featureIndex++; updateFeature() }
@@ -276,15 +302,17 @@ class MainActivity : ComponentActivity() {
             val line = LinearLayout(this)
             history.forEach { record ->
                 val target = record.target ?: record.episode
+                val key = "history/${record.episode.showId}"
                 val view = card(target.copy(subtitle = (if (record.completed) "Up next · " else "Resume · ") + target.subtitle)) {
-                    if (record.completed && record.next == null) openShow(Programme(record.episode.showId, record.episode.title)) else episode(target, record.next)
+                    if (record.completed && record.next == null) openHomeShow(Programme(record.episode.showId, record.episode.title), key) else episode(target, record.next)
                 }
+                view.tag = key
                 view.setOnLongClickListener { AlertDialog.Builder(this).setMessage("Remove ${record.episode.title} from Continue Watching?").setPositiveButton("Remove") { _, _ -> store.remove(record.episode.showId); renderHome() }.setNegativeButton("Cancel", null).show(); true }
                 line.addView(view, LinearLayout.LayoutParams(dp(250), -2).apply { marginEnd = dp(16) })
             }
             content.addView(HorizontalScrollView(this).apply { addView(line) })
         }
-        feed.rows.take(8).forEach { (title, shows) -> row(title, shows, ::openShow) }
+        feed.rows.take(8).forEachIndexed { index, (title, shows) -> homeRow(index, title, shows) }
         content.addView(button("Refresh Home") { homeFeed = null; home() })
     }
     private fun discoveryText(text: String, action: () -> Unit) = TextView(this).apply {
