@@ -89,7 +89,7 @@ class PlaybackActivity : ComponentActivity() {
         api = BbcApi(this); store = LocalStore(this)
         episode = intent.getStringExtra("episode")?.let { Programme.restore(JSONObject(it)) }
         next = intent.getStringExtra("next")?.let { Programme.restore(JSONObject(it)) }
-        resume = savedInstanceState?.getLong("position") ?: if (intent.getBooleanExtra("restart", false)) 0 else episode?.let(store::resume) ?: 0
+        resume = savedInstanceState?.takeIf { it.containsKey("position") }?.getLong("position") ?: if (intent.getBooleanExtra("restart", false)) 0 else episode?.let(store::resume) ?: 0
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true).forceDisableMediaCodecAsynchronousQueueing()
         player = ExoPlayer.Builder(this, renderers).setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000).build().apply { setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true); setHandleAudioBecomingNoisy(true) }
         val root = object : FrameLayout(this) {
@@ -211,7 +211,11 @@ class PlaybackActivity : ComponentActivity() {
     }
     private fun restoreCaptions() { settingTemporaryCaptions = true; originalTextParameters?.let { player.trackSelectionParameters = it }; originalTextParameters = null; temporaryUntil = -1; settingTemporaryCaptions = false; extras.dismissTransientNotice() }
     private fun save() { episode?.let { store.update(it, next, player.currentPosition, player.duration) } }
-    override fun onSaveInstanceState(outState: Bundle) { outState.putLong("position", player.currentPosition); super.onSaveInstanceState(outState) }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // Stream lookup can still be pending when Android recreates this activity.
+        outState.putLong("position", if (player.currentMediaItem == null) resume else player.currentPosition)
+    }
     override fun onPause() {
         extras.overlay?.setActive(false)
         if (::player.isInitialized) { save(); player.pause() }
