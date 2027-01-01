@@ -44,7 +44,16 @@ class BbcApi(private val context: Context) {
         return try { val html = get("https://www.bbc.co.uk/iplayer"); val parsed = Parsing.home(html); file.writeText(html); parsed }
         catch (e: Exception) { if (file.exists()) Parsing.home(file.readText()) else throw e }
     }
-    fun genres() = json("https://ibl.api.bbc.co.uk/ibl/v1/categories").list("categories").filter { it.text("kind") == "genre" }.map { it.text("id") to it.text("title") }
+    data class BrowseCategories(val genres: List<Pair<String, String>>, val nations: List<Pair<String, String>>)
+
+    fun browseCategories(): BrowseCategories {
+        val entries = json("https://ibl.api.bbc.co.uk/ibl/v1/categories").list("categories")
+        fun listFor(kind: String) = entries.filter { it.text("kind") == kind }
+            .map { it.text("id") to it.text("title") }
+            .filter { (id, title) -> id.matches(Regex("[a-z0-9-]+")) && title.isNotBlank() }
+            .distinctBy { it.first }
+        return BrowseCategories(listFor("genre"), listFor("national"))
+    }
     fun page(key: String, category: Boolean, number: Int): Page {
         require(key.matches(Regex("[a-z0-9-]+")) && number > 0)
         val path = if (category) "categories/$key/programmes" else "atoz/$key/programmes"
