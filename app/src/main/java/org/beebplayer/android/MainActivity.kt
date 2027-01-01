@@ -447,34 +447,49 @@ class MainActivity : ComponentActivity() {
             background = GradientDrawable().apply { setColor(0xFF201F27.toInt()); cornerRadius = dp(24).toFloat() }
             clipToOutline = true
         }
-        surface.addView(image(p.image, 390), LinearLayout.LayoutParams(0, -1, .40f))
-        val info = RelativeLayout(this).apply { setPadding(dp(30), dp(24), dp(30), dp(24)); clipChildren = true; clipToPadding = true }
+        val frame = android.graphics.Rect()
+        window.decorView.getWindowVisibleDisplayFrame(frame)
+        val width = frame.width().takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val height = frame.height().takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val panelWidth = width - 2 * minOf(dp(48), width / 20)
+        val panelHeight = minOf(height - 2 * minOf(dp(27), height / 20), maxOf(dp(340), height * 3 / 4))
+        val compact = panelWidth < dp(700) * resources.configuration.fontScale.coerceAtLeast(1f)
+        if (!compact) surface.addView(image(p.image, 0), LinearLayout.LayoutParams(0, -1, .40f))
+        val info = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val inset = dp(if (compact) 16 else 24)
+            setPadding(inset, inset, inset, inset)
+        }
         val header = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; id=View.generateViewId() }
         header.addView(label(p.title, 14f, true).apply { setTextColor(pink); letterSpacing = .08f; maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END })
         header.addView(label(p.subtitle.ifEmpty { p.title }, 24f).apply { maxLines = 2; ellipsize=android.text.TextUtils.TruncateAt.END; setTypeface(null, Typeface.BOLD) })
         val date = runCatching { java.time.LocalDate.parse(p.date.take(10)).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.UK)) }.getOrDefault(p.date.take(10))
         val meta = listOf(p.duration, date, if (p.uhd) { if (p.hdr) "4K HDR available" else "4K available" } else "").filter { it.isNotBlank() }.joinToString("   ·   ")
         header.addView(label(meta, 13f, true).apply { maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END })
-        info.addView(header,RelativeLayout.LayoutParams(-1,-2).apply { addRule(RelativeLayout.ALIGN_PARENT_TOP) })
         val description = label(p.summary, 16f).apply { setTextColor(0xFFD5D3DD.toInt()); setLineSpacing(dp(3).toFloat(), 1f) }
-        val descriptionScroll = ScrollView(this).apply { id=View.generateViewId(); contentDescription="Programme description"; isFocusable = true; isFillViewport=false; clipChildren=true; clipToPadding=true; isVerticalScrollBarEnabled=true; addView(description) }
-        val actions = LinearLayout(this).apply { id=View.generateViewId(); gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false }
-        val playButton = ImageButton(this).apply {
-            setImageResource(R.drawable.beeb_mark); scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(dp(22), dp(13), dp(22), dp(13)); contentDescription = if (store.resume(p) > 0) "Resume" else "Play"
-            isFocusable = true; isFocusableInTouchMode = true
-            fun appearance(on: Boolean) = GradientDrawable().apply { cornerRadius = dp(28).toFloat(); setColor(if (on) Color.WHITE else 0xFFE3DFE7.toInt()) }
-            background = appearance(false)
-            setOnFocusChangeListener { _, on -> background = appearance(on) }
-            setOnClickListener { dialog.dismiss(); play(p, next, false) }
+        val descriptionScroll = ScrollView(this).apply {
+            id = View.generateViewId()
+            contentDescription = "Programme description"
+            isFocusable = true
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(header)
+                addView(description)
+            })
         }
-        actions.addView(playButton, LinearLayout.LayoutParams(dp(90), dp(54)))
-        if (store.resume(p) > 0) actions.addView(button("Start over") { dialog.dismiss(); play(p, next, true) }, LinearLayout.LayoutParams(-2, dp(54)).apply { marginStart = dp(16) })
-        info.addView(actions,RelativeLayout.LayoutParams(-1,dp(58)).apply { addRule(RelativeLayout.ALIGN_PARENT_BOTTOM) })
-        info.addView(descriptionScroll,RelativeLayout.LayoutParams(-1,-1).apply { addRule(RelativeLayout.BELOW,header.id); addRule(RelativeLayout.ABOVE,actions.id); topMargin=dp(6); bottomMargin=dp(16) })
+        val actions = LinearLayout(this).apply { id=View.generateViewId(); gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false }
+        val resumable = store.resume(p) > 0
+        val playButton = button(if (resumable) "Resume" else "Play") {
+            dialog.dismiss()
+            play(p, next, false)
+        }.apply { contentDescription = text }
+        actions.addView(playButton, LinearLayout.LayoutParams(-2, dp(54)))
+        if (resumable) actions.addView(button("Start over") { dialog.dismiss(); play(p, next, true) }, LinearLayout.LayoutParams(-2, dp(54)).apply { marginStart = dp(16) })
+        info.addView(descriptionScroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(12) })
+        info.addView(actions, LinearLayout.LayoutParams(-1, -2))
         playButton.nextFocusUpId=descriptionScroll.id
         descriptionScroll.nextFocusDownId=playButton.id.takeIf {it!=View.NO_ID} ?: View.generateViewId().also {playButton.id=it}
-        surface.addView(info, LinearLayout.LayoutParams(0, -1, .60f))
+        surface.addView(info, LinearLayout.LayoutParams(0, -1, if (compact) 1f else .60f))
         dialog.setContentView(surface)
         dialog.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
@@ -483,7 +498,7 @@ class MainActivity : ComponentActivity() {
         }
         dialog.setOnDismissListener { episodePanel = null }
         dialog.show()
-        dialog.window?.setLayout(resources.displayMetrics.widthPixels - dp(96), dp(390))
+        dialog.window?.setLayout(panelWidth, panelHeight)
         playButton.requestFocus()
     }
     private fun play(p: Programme, next: Programme?, restart: Boolean) { startActivity(Intent(this, PlaybackActivity::class.java).putExtra("episode", p.json().toString()).putExtra("next", next?.json()?.toString()).putExtra("restart", restart)) }
