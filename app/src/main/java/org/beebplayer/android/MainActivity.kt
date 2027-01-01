@@ -453,7 +453,7 @@ class MainActivity : ComponentActivity() {
         header.addView(label(p.title, 14f, true).apply { setTextColor(pink); letterSpacing = .08f; maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END })
         header.addView(label(p.subtitle.ifEmpty { p.title }, 24f).apply { maxLines = 2; ellipsize=android.text.TextUtils.TruncateAt.END; setTypeface(null, Typeface.BOLD) })
         val date = runCatching { java.time.LocalDate.parse(p.date.take(10)).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.UK)) }.getOrDefault(p.date.take(10))
-        val meta = listOf(p.duration, date, if (p.uhd) { if (p.hdr) "4K HDR available" else "4K available" } else "").filter { it.isNotBlank() }.joinToString("   ·   ")
+        val meta = listOf(p.duration, date, p.edition.label.takeUnless { p.edition == PlaybackEdition.STANDARD }.orEmpty(), if (p.uhd) { if (p.hdr) "4K HDR available" else "4K available" } else "").filter { it.isNotBlank() }.joinToString("   ·   ")
         header.addView(label(meta, 13f, true).apply { maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END })
         info.addView(header,RelativeLayout.LayoutParams(-1,-2).apply { addRule(RelativeLayout.ALIGN_PARENT_TOP) })
         val description = label(p.summary, 16f).apply { setTextColor(0xFFD5D3DD.toInt()); setLineSpacing(dp(3).toFloat(), 1f) }
@@ -575,6 +575,20 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, "Live-channel cards published. Visibility and placement depend on your TV launcher.", Toast.LENGTH_LONG).show()
             }, { Toast.makeText(this, "The launcher could not accept the live-channel row.", Toast.LENGTH_LONG).show() }) } }
         })
+        content.addView(label("On-demand playback", 22f))
+        lateinit var edition: TextView
+        fun editionLabel() = "Preferred edition: ${store.preferredEdition().label}"
+        edition = discoveryText(editionLabel()) {
+            val choices = PlaybackEdition.entries
+            AlertDialog.Builder(this).setTitle("Preferred programme edition")
+                .setSingleChoiceItems(choices.map { it.label }.toTypedArray(), store.preferredEdition().ordinal) { dialog, index ->
+                    store.preferredEdition(choices[index])
+                    edition.text = editionLabel()
+                    dialog.dismiss()
+                }.show()
+        }
+        content.addView(edition)
+        content.addView(label("Uses the standard edition when your preferred edition is unavailable.", 16f, true))
         content.addView(label("Subtitles", 22f))
         content.addView(discoveryText("Captions on 10-second rewind: ${if (store.autoCaptions()) "On" else "Off"}") {
             store.autoCaptions(!store.autoCaptions())
