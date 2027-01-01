@@ -47,7 +47,11 @@ class MainActivity : ComponentActivity() {
     private val catalogue by lazy { CatalogueIndex(this, api) }
     private val voiceSearch = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val query = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (result.resultCode == RESULT_OK && !query.isNullOrBlank()) { searchQuery = query; search() }
+        if (result.resultCode == RESULT_OK && !query.isNullOrBlank()) {
+            searchQuery = query.take(200)
+            store.rememberSearch(searchQuery)
+            search()
+        }
     }
     private lateinit var api: BbcApi
     private lateinit var store: LocalStore
@@ -304,6 +308,42 @@ class MainActivity : ComponentActivity() {
             if(!isDestroyed && status.isAttachedToWindow) result.fold({ status.text="Catalogue updated";done() },{ status.text="Using the saved catalogue. Refresh is unavailable right now." })
         } }
     }
+    private fun recentSearches(field: EditText) {
+        val dialog = AlertDialog.Builder(this).setTitle("Recent searches")
+        if (!store.remembersSearches()) {
+            dialog.setMessage("Remember the last eight searches on this TV? Anyone using Beeb here can see them.")
+                .setPositiveButton("Turn on") { _, _ -> store.clearSearches(keepHistoryEnabled = true) }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+
+        val terms = store.recentSearches()
+        if (terms.isEmpty()) {
+            dialog.setMessage("Searches will appear here after you submit a query or open a result.")
+        } else {
+            dialog.setItems(terms.toTypedArray()) { _, index ->
+                field.setText(terms[index])
+                field.setSelection(field.length())
+                field.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH)
+            }
+            dialog.setNeutralButton("Clear all") { _, _ -> confirmClearSearches(keepHistoryEnabled = true) }
+        }
+        dialog.setNegativeButton("Turn off") { _, _ -> confirmClearSearches(keepHistoryEnabled = false) }
+            .show()
+    }
+
+    private fun confirmClearSearches(keepHistoryEnabled: Boolean) {
+        val message = if (keepHistoryEnabled) "Clear all recent searches on this TV?"
+            else "Clear recent searches and stop remembering them on this TV?"
+        AlertDialog.Builder(this).setMessage(message)
+            .setPositiveButton(if (keepHistoryEnabled) "Clear" else "Turn off") { _, _ ->
+                store.clearSearches(keepHistoryEnabled)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun search() {
         currentTab="Search"; returnScreen={ search() }; reset("Search")
         val bar=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(dp(10),dp(3),dp(10),dp(3)); background=GradientDrawable().apply { setColor(0xFF24212B.toInt());cornerRadius=dp(30).toFloat() } }
@@ -330,6 +370,9 @@ class MainActivity : ComponentActivity() {
             }
         }
         bar.addView(mic,LinearLayout.LayoutParams(dp(50),dp(50)))
+        bar.addView(discoveryText("Recent") { recentSearches(field) }.apply {
+            contentDescription = "Recent searches"
+        })
         content.addView(bar)
         val status=label("",15f,true);content.addView(status)
         val results=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL };content.addView(results)
@@ -347,7 +390,12 @@ class MainActivity : ComponentActivity() {
                     fun append() {
                         results.removeView(more); val next=matches.drop(shown).take(if(shown==0)9 else 30);shown+=next.size
                         val previous=content;content=results
-                        try { grid(next,::openShow) } finally { content=previous }
+                        try {
+                            grid(next) { programme ->
+                                store.rememberSearch(query)
+                                openShow(programme)
+                            }
+                        } finally { content=previous }
                         if(shown<matches.size)results.addView(more)
                     }
                     more=discoveryText("More results  ›") { append() };append()
@@ -363,6 +411,7 @@ class MainActivity : ComponentActivity() {
         field.setOnEditorActionListener { _,action,event ->
             if(action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH || event?.keyCode==KeyEvent.KEYCODE_ENTER) {
                 (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(field.windowToken,0)
+                store.rememberSearch(searchQuery)
                 searchUpdate?.let(main::removeCallbacks);render(true);true
             } else false
         }

@@ -11,6 +11,28 @@ data class Progress(val episode: Programme, val next: Programme?, val position: 
 }
 class LocalStore(context: Context) {
     private val prefs = context.getSharedPreferences("BeebLocal", Context.MODE_PRIVATE)
+    // An absent preference means the viewer has never opted in, or has turned history off.
+    fun remembersSearches() = prefs.contains("recentSearches")
+
+    fun recentSearches(): List<String> = runCatching {
+        val entries = JSONArray(prefs.getString("recentSearches", "[]"))
+        List(entries.length()) { entries.getString(it) }
+    }.getOrDefault(emptyList())
+
+    fun rememberSearch(query: String) {
+        if (!remembersSearches()) return
+        val term = query.trim().take(200)
+        if (term.isEmpty()) return
+        val recent = recentSearches().filterNot { it.equals(term, ignoreCase = true) }
+        prefs.edit().putString("recentSearches", JSONArray(listOf(term) + recent.take(7)).toString()).apply()
+    }
+
+    fun clearSearches(keepHistoryEnabled: Boolean) {
+        val editor = prefs.edit()
+        if (keepHistoryEnabled) editor.putString("recentSearches", "[]") else editor.remove("recentSearches")
+        editor.apply()
+    }
+
     fun saved(): List<Programme> = runCatching { JSONArray(prefs.getString("saved", "[]")).objects().map(Programme::restore) }.getOrDefault(emptyList())
     fun isSaved(p: Programme) = saved().any { it.id == p.id }
     fun toggle(p: Programme) {
