@@ -459,17 +459,13 @@ class MainActivity : ComponentActivity() {
         val description = label(p.summary, 16f).apply { setTextColor(0xFFD5D3DD.toInt()); setLineSpacing(dp(3).toFloat(), 1f) }
         val descriptionScroll = ScrollView(this).apply { id=View.generateViewId(); contentDescription="Programme description"; isFocusable = true; isFillViewport=false; clipChildren=true; clipToPadding=true; isVerticalScrollBarEnabled=true; addView(description) }
         val actions = LinearLayout(this).apply { id=View.generateViewId(); gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false }
-        val playButton = ImageButton(this).apply {
-            setImageResource(R.drawable.beeb_mark); scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(dp(22), dp(13), dp(22), dp(13)); contentDescription = if (store.resume(p) > 0) "Resume" else "Play"
-            isFocusable = true; isFocusableInTouchMode = true
-            fun appearance(on: Boolean) = GradientDrawable().apply { cornerRadius = dp(28).toFloat(); setColor(if (on) Color.WHITE else 0xFFE3DFE7.toInt()) }
-            background = appearance(false)
-            setOnFocusChangeListener { _, on -> background = appearance(on) }
-            setOnClickListener { dialog.dismiss(); play(p, next, false) }
+        val resumable = store.resume(p) > 0
+        val playButton = button(if (resumable) "Resume" else "Play") {
+            dialog.dismiss()
+            play(p, next, false)
         }
-        actions.addView(playButton, LinearLayout.LayoutParams(dp(90), dp(54)))
-        if (store.resume(p) > 0) actions.addView(button("Start over") { dialog.dismiss(); play(p, next, true) }, LinearLayout.LayoutParams(-2, dp(54)).apply { marginStart = dp(16) })
+        actions.addView(playButton, LinearLayout.LayoutParams(-2, dp(54)))
+        if (resumable) actions.addView(button("Start over") { dialog.dismiss(); play(p, next, true) }, LinearLayout.LayoutParams(-2, dp(54)).apply { marginStart = dp(16) })
         info.addView(actions,RelativeLayout.LayoutParams(-1,dp(58)).apply { addRule(RelativeLayout.ALIGN_PARENT_BOTTOM) })
         info.addView(descriptionScroll,RelativeLayout.LayoutParams(-1,-1).apply { addRule(RelativeLayout.BELOW,header.id); addRule(RelativeLayout.ABOVE,actions.id); topMargin=dp(6); bottomMargin=dp(16) })
         playButton.nextFocusUpId=descriptionScroll.id

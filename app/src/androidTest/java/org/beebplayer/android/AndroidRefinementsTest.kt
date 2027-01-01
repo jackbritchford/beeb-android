@@ -42,7 +42,7 @@ class AndroidRefinementsTest {
    ins.runOnMainSync {MainActivity::class.java.getDeclaredMethod("episode",Programme::class.java,Programme::class.java).apply {isAccessible=true}.invoke(a,p,null)}
    Thread.sleep(1000)
    val dialog=MainActivity::class.java.getDeclaredField("episodePanel").apply {isAccessible=true}.get(a) as Dialog
-   val all=views(dialog.window!!.decorView);val scroll=all.filterIsInstance<ScrollView>().single();val play=all.filterIsInstance<ImageButton>().first {it.contentDescription=="Play"}
+   val all=views(dialog.window!!.decorView);val scroll=all.filterIsInstance<ScrollView>().single();val play=all.filterIsInstance<Button>().first {it.text=="Play"}
    ins.runOnMainSync {
     val s=IntArray(2);val b=IntArray(2);scroll.getLocationOnScreen(s);play.getLocationOnScreen(b)
     assertTrue("Description viewport ends above Play",s[1]+scroll.height<b[1])

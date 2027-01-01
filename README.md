@@ -70,7 +70,7 @@ This is not a Play Store release. Updates must be signed with the same Android k
 - The small quality badge reports received resolution and HDR/HLG. Programme metadata shows title, episode, length, broadcast date and description where supplied. Select the metadata for the full description.
 - From Play/Pause, press Up for programme details, then Right for the quality badge. Press OK to open Received stream. Left returns to programme details and Down from either item returns to Play/Pause. MENU also opens Received stream on remotes that pass it to the app. Back closes the dialogue and restores focus.
 - Press OK to reveal controls. Back dismisses visible controls during playback; Back again leaves the player. Pause keeps the standard controls visible.
-- The episode dialog's Play action is logo-only, with an accessible Play label.
+- The episode dialog shows **Play** for a new episode and **Resume** with **Start over** when a saved position is available.
 - The standard rewind button rewinds and temporarily enables English captions if they were Off and a supported track is present. Dedicated remote Rewind does the same. Left also rewinds when the native controls are hidden; when controls are visible it remains available for normal focus/scrubbing navigation.
 - Temporary captions restore the prior selection after playback reaches the pre-rewind position. Changing the native subtitle selection manually cancels that automatic restoration.
 - Settings lets you disable captions on rewind and open Android's caption appearance settings.
