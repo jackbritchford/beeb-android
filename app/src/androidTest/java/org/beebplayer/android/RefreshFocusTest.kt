@@ -9,6 +9,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
@@ -70,6 +71,74 @@ class RefreshFocusTest {
             assertEquals("Weather Two", activity.currentFocus?.contentDescription)
             show.invoke(activity, listOf(three, one))
             assertEquals("Three Three", activity.currentFocus?.contentDescription)
+        }
+    }
+
+    @Test fun periodicGuideUpdatesArriveInPlaceAndStopOnLeavingLive() = withScreen { activity ->
+        val refreshing = java.util.concurrent.atomic.AtomicBoolean(false)
+        val waiting = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val lateRequest = CountDownLatch(1)
+        val now = java.time.Instant.now()
+        val client = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val path = chain.request().url.encodedPath
+            val body = if (path.endsWith("/broadcasts")) {
+                val id = path.substringBeforeLast("/").substringAfterLast("/")
+                val refresh = refreshing.get()
+                if (refresh && id == "two") {
+                    waiting.countDown()
+                    try { release.await(8, TimeUnit.SECONDS) } catch (_: InterruptedException) { }
+                }
+                if (refresh && id == "three") lateRequest.countDown()
+                val title = (if (refresh) "Updated " else "Original ") + id
+                """{"broadcasts":{"elements":[{"scheduled_start":"${now.minusSeconds(90)}","scheduled_end":"${now.plusSeconds(600)}","episode":{"title":"$title"}}]}}"""
+            } else {
+                """{"channels":[{"id":"one","title":"One","has_schedule":true},{"id":"two","title":"Two","has_schedule":true},{"id":"three","title":"Three","has_schedule":true}]}"""
+            }
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200).message("Fixture").body(body.toResponseBody()).build()
+        }.build()
+        fun tab(name: String): View {
+            val tabs = activityClass.getDeclaredField("tabViews").apply { isAccessible = true }.get(activity) as Map<*, *>
+            return tabs[name] as View
+        }
+        fun card(index: Int): View? = (content(activity).getChildAt(0) as? ViewGroup)?.getChildAt(index)
+        fun waitForGuide(check: () -> Boolean) {
+            val timeout = android.os.SystemClock.uptimeMillis() + 5000
+            do {
+                var ready = false
+                ins.runOnMainSync { ready = check() }
+                if (ready) return
+                android.os.SystemClock.sleep(40)
+            } while (android.os.SystemClock.uptimeMillis() < timeout)
+            fail("Live did not publish available guide information")
+        }
+        try {
+            ins.runOnMainSync {
+                val api = activityClass.getDeclaredField("api").apply { isAccessible = true }.get(activity)
+                BbcApi::class.java.getDeclaredField("http").apply { isAccessible = true }.set(api, client)
+                tab("Live").performClick()
+            }
+            waitForGuide { card(2)?.contentDescription.toString().contains("Original three") }
+            lateinit var chosen: View
+            ins.runOnMainSync {
+                chosen = checkNotNull(card(1))
+                assertTrue(chosen.requestFocus())
+                refreshing.set(true)
+                val timer = activityClass.getDeclaredField("liveRefresh").apply { isAccessible = true }.get(activity) as Runnable
+                timer.run()
+            }
+            assertTrue(waiting.await(5, TimeUnit.SECONDS))
+            waitForGuide { card(0)?.contentDescription.toString().contains("Updated one") }
+            ins.runOnMainSync {
+                assertSame(chosen, activity.currentFocus)
+                assertTrue(chosen.contentDescription.toString().contains("Original two"))
+                tab("Saved").performClick()
+            }
+            release.countDown()
+            assertFalse("Guide should stop querying channels after leaving Live", lateRequest.await(700, TimeUnit.MILLISECONDS))
+        } finally {
+            release.countDown()
         }
     }
 

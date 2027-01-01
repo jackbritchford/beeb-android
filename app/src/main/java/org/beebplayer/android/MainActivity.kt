@@ -70,7 +70,8 @@ class MainActivity : ComponentActivity() {
     private var advanceBanner: (() -> Unit)? = null
     private var liveCards = emptyList<ChannelCard>()
     private var liveSchedule: java.util.concurrent.Future<*>? = null
-    private var refreshingLive = false
+    @Volatile private var guideRevision = 0
+    private var guideVisible = false
     private var returnScreen: () -> Unit = { home() }
     private val rotate = object : Runnable {
         override fun run() {
@@ -80,19 +81,7 @@ class MainActivity : ComponentActivity() {
     }
     private val liveRefresh = object : Runnable {
         override fun run() {
-            if (liveCards.isNotEmpty() && liveSchedule?.isDone != false && !refreshingLive) {
-                val screen = generation
-                refreshingLive = true
-                io.execute {
-                    val channels = runCatching { api.channels() }.getOrNull()
-                    main.post {
-                        refreshingLive = false
-                        if (generation == screen && !isDestroyed && !channels.isNullOrEmpty()) {
-                            showChannels(channels)
-                        }
-                    }
-                }
-            }
+            refreshLiveGuide()
             main.postDelayed(this, 60_000)
         }
     }
@@ -138,12 +127,16 @@ class MainActivity : ComponentActivity() {
         return true
     }
     override fun onResume() { super.onResume();
+        guideVisible = true
+        refreshLiveGuide()
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             platformBack = android.window.OnBackInvokedCallback { navigateBack() }
             onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, platformBack!!)
         }
  main.postDelayed(rotate, 8000); main.postDelayed(liveRefresh, 60_000); if (::store.isInitialized && currentTab == "Home" && backStack.isEmpty() && homeFeed != null) renderHome() }
     override fun onPause() {
+        guideVisible = false
+        stopLiveGuide()
         if (android.os.Build.VERSION.SDK_INT >= 33) platformBack?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
         platformBack = null
         main.removeCallbacks(rotate); main.removeCallbacks(liveRefresh); super.onPause() }
@@ -172,8 +165,7 @@ class MainActivity : ComponentActivity() {
     private fun reset(title: String): Int {
         generation++; searchRevision++; searchTask?.cancel(true); searchInput = null; searchUpdate?.let(main::removeCallbacks); body.removeAllViews()
         advanceBanner = null
-        liveSchedule?.cancel(true)
-        liveSchedule = null
+        stopLiveGuide()
         liveCards = emptyList()
         updateTabs()
         pageHeader = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, dp(8)) }
@@ -562,16 +554,40 @@ class MainActivity : ComponentActivity() {
         }) { channels -> showLiveLineup(channels, api::nowPlaying) }
     }
 
+    private fun stopLiveGuide() {
+        guideRevision++
+        liveSchedule?.cancel(true)
+        liveSchedule = null
+    }
+
+    private fun refreshLiveGuide() {
+        if (guideVisible && liveCards.isNotEmpty() && liveSchedule?.isDone != false) {
+            startLiveGuide(api::channelLineup, api::nowPlaying, refreshLineup = true)
+        }
+    }
+
     internal fun showLiveLineup(channels: List<Channel>, schedule: (Channel) -> Channel) {
         showChannels(channels)
-        val screen = generation
-        val cards = liveCards
+        if (guideVisible) startLiveGuide({ channels }, schedule, refreshLineup = false)
+    }
+
+    private fun startLiveGuide(lineup: () -> List<Channel>, schedule: (Channel) -> Channel, refreshLineup: Boolean) {
+        val revision = ++guideRevision
         liveSchedule = io.submit {
-            channels.forEachIndexed { index, channel ->
-                if (Thread.currentThread().isInterrupted) return@submit
+            val channels = try { lineup() } catch (_: Exception) { return@submit }
+            if (channels.isEmpty() || revision != guideRevision) return@submit
+            if (refreshLineup) main.post {
+                if (revision == guideRevision) {
+                    // Directory entries have no schedule. Keep each existing card until its own update arrives.
+                    val previous = liveCards.associateBy { it.channel.id }
+                    showChannels(channels.map { channel -> previous[channel.id]?.channel?.takeIf { it.name == channel.name } ?: channel })
+                }
+            }
+            for ((index, channel) in channels.withIndex()) {
+                if (revision != guideRevision || Thread.currentThread().isInterrupted) return@submit
                 val broadcast = schedule(channel)
                 main.post {
-                    if (generation == screen && !isDestroyed) cards[index].update(broadcast)
+                    if (revision == guideRevision) liveCards.getOrNull(index)?.update(broadcast)
                 }
             }
         }
