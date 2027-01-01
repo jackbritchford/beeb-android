@@ -15,38 +15,65 @@ class SubtitleSizeTest {
         val context = instrumentation.targetContext
         val store = LocalStore(context)
         val previous = store.subtitleSize()
+        val directory = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "subtitle-size").toFile()
+        val video = directory.resolve("fixture.mp4")
+        val track = directory.resolve("captions.ttml")
+        val caption = "Preview subtitle"
+        val prepare = PlaybackActivity::class.java.getDeclaredMethod("prepare", Stream::class.java)
+            .apply { isAccessible = true }
         fun renderedHeight(percent: Int): Int {
             store.subtitleSize(percent)
             val intent = Intent(context, PlaybackActivity::class.java).putExtra("testNoPlayback", true)
-            var height = 0
             ActivityScenario.launch<PlaybackActivity>(intent).use { screen ->
-                instrumentation.waitForIdleSync()
+                lateinit var player: androidx.media3.common.Player
+                lateinit var subtitles: androidx.media3.ui.SubtitleView
                 screen.onActivity { activity ->
-                    val subtitles = activity.findViewById<androidx.media3.ui.SubtitleView>(
-                        androidx.media3.ui.R.id.exo_subtitles)
-                    subtitles.setCues(listOf(androidx.media3.common.text.Cue.Builder()
-                        .setText("Preview subtitle").build()))
-                    val bitmap = android.graphics.Bitmap.createBitmap(subtitles.width, subtitles.height,
-                        android.graphics.Bitmap.Config.ARGB_8888)
-                    subtitles.draw(android.graphics.Canvas(bitmap))
-                    val row = IntArray(bitmap.width)
-                    for (y in 0 until bitmap.height) {
-                        bitmap.getPixels(row, 0, row.size, 0, y, row.size, 1)
-                        if (row.any { android.graphics.Color.alpha(it) > 128 &&
-                                android.graphics.Color.red(it) > 128 }) height++
-                    }
-                    bitmap.recycle()
+                    prepare.invoke(activity, Stream(video.toURI().toString(), caption = track.toURI().toString()))
+                    val view = generateSequence(activity.debugControls().play as android.view.View) { it.parent as? android.view.View }
+                        .filterIsInstance<androidx.media3.ui.PlayerView>().first()
+                    player = requireNotNull(view.player)
+                    subtitles = requireNotNull(view.subtitleView)
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
+                        .setPreferredTextLanguage("en").build()
                 }
+                var height = 0
+                val deadline = android.os.SystemClock.uptimeMillis() + 18000
+                do {
+                    screen.onActivity {
+                        check(player.playerError == null) { "Local playback failed: ${player.playerError}" }
+                        if (player.isPlaying && player.currentCues.cues.any { cue -> cue.text.toString() == caption }) {
+                            val bitmap = android.graphics.Bitmap.createBitmap(subtitles.width, subtitles.height,
+                                android.graphics.Bitmap.Config.ARGB_8888)
+                            try {
+                                subtitles.draw(android.graphics.Canvas(bitmap))
+                                val row = IntArray(bitmap.width)
+                                height = (0 until bitmap.height).count { y ->
+                                    bitmap.getPixels(row, 0, row.size, 0, y, row.size, 1)
+                                    row.any { pixel -> android.graphics.Color.alpha(pixel) > 128 && android.graphics.Color.red(pixel) > 128 }
+                                }
+                            } finally { bitmap.recycle() }
+                        }
+                    }
+                    if (height > 0) return height
+                    android.os.SystemClock.sleep(60)
+                } while (android.os.SystemClock.uptimeMillis() < deadline)
+                throw AssertionError("No decoded and rendered timed caption during playback at $percent%")
             }
-            return height
         }
         try {
+            instrumentation.context.assets.open("fixtures/black-screen-60s.mp4").use { source ->
+                video.outputStream().use { source.copyTo(it) }
+            }
+            track.writeText("""<tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling">
+                <body><div><p begin="00:00:00.200" end="00:00:20.000" tts:fontSize="16px">$caption</p></div></body></tt>""")
             val small = renderedHeight(75)
             val large = renderedHeight(200)
             android.util.Log.i("BeebSubtitleTest", "Rendered glyph rows at 75% and 200%: $small, $large")
             org.junit.Assert.assertTrue("Rendered rows: $small and $large", small > 0 && large > small * 2)
         } finally {
             store.subtitleSize(previous)
+            directory.deleteRecursively()
         }
     }
 
