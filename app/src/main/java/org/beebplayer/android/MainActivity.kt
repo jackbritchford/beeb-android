@@ -32,9 +32,9 @@ class MainActivity : ComponentActivity() {
     private val exportBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val bytes = pendingBackup; pendingBackup = null
         if (uri != null && bytes != null) io.execute {
-            val result = runCatching { contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("Unable to open backup destination") }
+            val result = runCatching { contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error(getString(R.string.backup_destination)) }
             bytes.fill(0)
-            main.post { if (!isDestroyed) Toast.makeText(this, if (result.isSuccess) "Encrypted UHD backup saved. Keep its password separately." else "Unable to save backup", Toast.LENGTH_LONG).show() }
+            main.post { if (!isDestroyed) Toast.makeText(this, if (result.isSuccess) getString(R.string.backup_saved) else getString(R.string.backup_error), Toast.LENGTH_LONG).show() }
         } else bytes?.fill(0)
     }
     private var searchQuery = ""
@@ -71,6 +71,11 @@ class MainActivity : ComponentActivity() {
     private val rotate = object : Runnable { override fun run() { if (currentTab == "Home" && backStack.isEmpty() && !body.hasFocus()) { featureIndex++; renderHome() }; main.postDelayed(this, 8000) } }
     private val liveRefresh = object : Runnable { override fun run() { if (currentTab == "Live" && backStack.isEmpty()) live(); main.postDelayed(this, 60_000) } }
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(newBase)
+        InterfaceLanguage.attach(this, newBase)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         api = BbcApi(this); store = LocalStore(this)
@@ -79,17 +84,22 @@ class MainActivity : ComponentActivity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(ink); setPadding(dp(38), dp(18), dp(38), dp(12)) }
         val nav = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         nav.addView(ImageView(this).apply { setImageResource(R.drawable.beeb_mark) }, LinearLayout.LayoutParams(dp(48), dp(48)))
-        for (tab in listOf("Home", "Browse", "Search", "Live", "Saved", "Settings")) {
+        val tabs = mapOf(
+            "Home" to R.string.home, "Browse" to R.string.browse, "Search" to R.string.search,
+            "Live" to R.string.live, "Saved" to R.string.saved, "Settings" to R.string.settings
+        )
+        for ((tab, labelId) in tabs) {
+            val tabLabel = getString(labelId)
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                isFocusable = true; isFocusableInTouchMode = true; contentDescription = tab
+                isFocusable = true; isFocusableInTouchMode = true; contentDescription = tabLabel
                 setPadding(dp(18), dp(4), dp(18), 0)
-                addView(label(tab, 19f).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, dp(8)) }, LinearLayout.LayoutParams(-2, -2))
+                addView(label(tabLabel, 19f).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, dp(8)) }, LinearLayout.LayoutParams(-2, -2))
                 addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(24), dp(3)))
                 setOnFocusChangeListener { _, _ -> updateTabs() }
                 setOnClickListener {
                     backStack.clear(); currentTab = tab
-                    when (tab) { "Home" -> home(); "Browse" -> browse(); "Search" -> search(); "Live" -> live(); "Saved" -> saved(); else -> settings() }
+                    showCurrentTab()
                 }
             }
             tabViews[tab] = item
@@ -100,12 +110,45 @@ class MainActivity : ComponentActivity() {
         val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(8), dp(10), dp(30)); clipChildren = false }
         scroll.addView(body); root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(24) }); setContentView(root)
-        if (!handleLaunch(intent)) home()
+        if (savedInstanceState == null) {
+            if (!handleLaunch(intent)) home()
+        } else {
+            currentTab = savedInstanceState.getString("tab") ?: "Home"
+            searchQuery = savedInstanceState.getString("query").orEmpty()
+            featureIndex = savedInstanceState.getInt("feature")
+            showCurrentTab()
+            if (savedInstanceState.getBoolean("languageFocus")) languageRow?.requestFocus()
+            else tabViews[currentTab]?.requestFocus()
+        }
         io.execute { LiveHomeChannels.refreshIfNeeded(this) }
     }
+    private fun showCurrentTab() {
+        when (currentTab) {
+            "Home" -> home()
+            "Browse" -> browse()
+            "Search" -> search()
+            "Live" -> live()
+            "Saved" -> saved()
+            else -> settings()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("tab", currentTab)
+        outState.putString("query", searchQuery)
+        outState.putInt("feature", featureIndex)
+        outState.putBoolean("languageFocus", languageRow?.hasFocus() == true)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); handleLaunch(intent) }
     private fun handleLaunch(incoming: Intent): Boolean {
-        if (incoming.action == Intent.ACTION_APPLICATION_PREFERENCES) { currentTab = "Settings"; settings(); return true }
+        if (incoming.action == Intent.ACTION_APPLICATION_PREFERENCES) {
+            currentTab = "Settings"
+            settings()
+            languageRow?.requestFocus()
+            return true
+        }
         val channel = LiveHomeChannels.channelId(incoming) ?: return false
         backStack.clear(); currentTab = "Live"; live()
         if (channel != "all") startActivity(Intent(this, PlaybackActivity::class.java).putExtra("channel", channel).putExtra("title", "BBC Live"))
@@ -144,6 +187,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun reset(title: String): Int {
+        languageRow = null
         generation++; searchRevision++; searchTask?.cancel(true); searchInput = null; searchUpdate?.let(main::removeCallbacks); body.removeAllViews(); banner = null
         updateTabs()
         pageHeader = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, dp(8)) }
@@ -155,8 +199,8 @@ class MainActivity : ComponentActivity() {
         return generation
     }
     private fun <T> load(title: String, task: () -> T, done: (T) -> Unit) {
-        val id = reset(title); val spinner = label("Loading…", 18f, true); content.addView(spinner)
-        io.execute { val result = runCatching(task); main.post { if (generation == id && !isDestroyed) { content.removeView(spinner); result.fold(done) { error -> content.addView(label(error.message ?: "Unable to load", 19f, true)); content.addView(button("Retry") { load(title, task, done) }) } } } }
+        val id = reset(title); val spinner = label(getString(R.string.loading), 18f, true); content.addView(spinner)
+        io.execute { val result = runCatching(task); main.post { if (generation == id && !isDestroyed) { content.removeView(spinner); result.fold(done) { error -> content.addView(label(error.message ?: getString(R.string.load_error), 19f, true)); content.addView(button(getString(R.string.retry)) { load(title, task, done) }) } } } }
     }
     private fun image(url: String, height: Int) = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF24212A.toInt()); layoutParams = LinearLayout.LayoutParams(-1, dp(height)); contentDescription = null; if (url.isNotEmpty()) Images.load(api, url, this) }
     private fun card(p: Programme, action: () -> Unit): View = LinearLayout(this).apply {
@@ -206,13 +250,13 @@ class MainActivity : ComponentActivity() {
             val counter = label("", 14f).apply { setTextColor(pink) }
             val headline = label("", 32f)
             val summary = label("", 18f).apply { maxLines = 2 }
-            overlay.addView(counter); overlay.addView(headline); overlay.addView(summary); overlay.addView(label("Explore programme  ›", 16f))
+            overlay.addView(counter); overlay.addView(headline); overlay.addView(summary); overlay.addView(label(getString(R.string.explore), 16f))
             panel.addView(overlay, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
             fun updateFeature() {
                 featureIndex = Math.floorMod(featureIndex, feed.features.size)
                 val f = feed.features[featureIndex]
-                panel.contentDescription = "${f.headline}. Featured ${featureIndex + 1} of ${feed.features.size}. Use left and right to browse."
-                counter.text = "FEATURED  ·  ${featureIndex + 1} / ${feed.features.size}"
+                panel.contentDescription = getString(R.string.featured_description, f.headline, featureIndex + 1, feed.features.size)
+                counter.text = getString(R.string.featured, featureIndex + 1, feed.features.size)
                 headline.text = f.headline; summary.text = f.summary
                 Images.load(api, f.image, art)
             }
@@ -233,20 +277,20 @@ class MainActivity : ComponentActivity() {
         }
         val history = store.history()
         if (history.isNotEmpty()) {
-            content.addView(label("Continue Watching", 24f))
+            content.addView(label(getString(R.string.continue_watching), 24f))
             val line = LinearLayout(this)
             history.forEach { record ->
                 val target = record.target ?: record.episode
-                val view = card(target.copy(subtitle = (if (record.completed) "Up next · " else "Resume · ") + target.subtitle)) {
+                val view = card(target.copy(subtitle = getString(if (record.completed) R.string.up_next else R.string.resume_episode, target.subtitle))) {
                     if (record.completed && record.next == null) openShow(Programme(record.episode.showId, record.episode.title)) else episode(target, record.next)
                 }
-                view.setOnLongClickListener { AlertDialog.Builder(this).setMessage("Remove ${record.episode.title} from Continue Watching?").setPositiveButton("Remove") { _, _ -> store.remove(record.episode.showId); renderHome() }.setNegativeButton("Cancel", null).show(); true }
+                view.setOnLongClickListener { AlertDialog.Builder(this).setMessage(getString(R.string.remove_history, record.episode.title)).setPositiveButton(getString(R.string.remove)) { _, _ -> store.remove(record.episode.showId); renderHome() }.setNegativeButton(getString(R.string.cancel), null).show(); true }
                 line.addView(view, LinearLayout.LayoutParams(dp(250), -2).apply { marginEnd = dp(16) })
             }
             content.addView(HorizontalScrollView(this).apply { addView(line) })
         }
         feed.rows.take(8).forEach { (title, shows) -> row(title, shows, ::openShow) }
-        content.addView(button("Refresh Home") { homeFeed = null; home() })
+        content.addView(button(getString(R.string.refresh_home)) { homeFeed = null; home() })
     }
     private fun discoveryText(text: String, action: () -> Unit) = TextView(this).apply {
         this.text=text; textSize=19f; gravity=Gravity.CENTER_VERTICAL
@@ -260,10 +304,10 @@ class MainActivity : ComponentActivity() {
         setOnClickListener { action() }
     }
     private fun browse() {
-        returnScreen = { browse() }; reset("Browse")
-        content.addView(label("Discover",22f))
+        returnScreen = { browse() }; reset(getString(R.string.browse))
+        content.addView(label(getString(R.string.discover),22f))
         content.addView(discoveryText("4K UHD   ›") { uhdCatalogue() },LinearLayout.LayoutParams(-1,dp(58)))
-        content.addView(label("Categories",22f))
+        content.addView(label(getString(R.string.categories),22f))
         val categoriesHost=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         content.addView(categoriesHost)
         content.addView(label("A–Z",22f).apply { setPadding(0,dp(22),0,dp(10)) })
@@ -277,54 +321,54 @@ class MainActivity : ComponentActivity() {
             categories.chunked(3).forEach { group -> val row=LinearLayout(this); group.forEach { (key,title) ->
                 row.addView(discoveryText(title) { page(key,true,1) },LinearLayout.LayoutParams(0,dp(54),1f).apply { marginEnd=dp(14) })
             }; repeat(3-group.size) { row.addView(View(this),LinearLayout.LayoutParams(0,1,1f)) }; categoriesHost.addView(row) }
-        },{ categoriesHost.addView(label("Categories unavailable. A–Z and 4K UHD are still available.",16f,true)) }) } }
+        },{ categoriesHost.addView(label(getString(R.string.categories_error),16f,true)) }) } }
     }
     private fun uhdCatalogue() {
         if(backStack.isEmpty()) backStack.add { browse() }
         returnScreen={ uhdCatalogue() }; reset("4K UHD")
         val items=catalogue.allUhd()
-        content.addView(label("${items.size} programmes",16f,true))
+        content.addView(label(resources.getQuantityString(R.plurals.programmes, items.size, items.size),16f,true))
         var shown=0
         lateinit var more: TextView
         fun append() {
             if(::content.isInitialized) content.removeView(more)
             val next=items.drop(shown).take(30); shown+=next.size; grid(next,::openShow)
-            more.text="Show more programmes  ›"; if(shown<items.size) content.addView(more)
+            more.text=getString(R.string.show_more); if(shown<items.size) content.addView(more)
         }
-        more=discoveryText("Show more programmes  ›") { append() }; append()
+        more=discoveryText(getString(R.string.show_more)) { append() }; append()
         val status=label("",15f,true);content.addView(status)
-        content.addView(discoveryText("Refresh catalogue") { refreshCatalogue(status,true) { if(currentTab=="Browse") uhdCatalogue() } })
+        content.addView(discoveryText(getString(R.string.refresh_catalogue)) { refreshCatalogue(status,true) { if(currentTab=="Browse") uhdCatalogue() } })
         refreshCatalogue(status,false) { if(currentTab=="Browse") uhdCatalogue() }
     }
     private fun refreshCatalogue(status: TextView, force: Boolean, done: () -> Unit) {
         if(refreshingCatalogue || !force && !catalogue.needsRefresh()) return
-        refreshingCatalogue=true;status.text="Updating programme catalogue…"
+        refreshingCatalogue=true;status.text=getString(R.string.updating)
         io.execute { val result=runCatching { catalogue.refresh() }; main.post {
             refreshingCatalogue=false
-            if(!isDestroyed && status.isAttachedToWindow) result.fold({ status.text="Catalogue updated";done() },{ status.text="Using the saved catalogue. Refresh is unavailable right now." })
+            if(!isDestroyed && status.isAttachedToWindow) result.fold({ status.text=getString(R.string.updated);done() },{ status.text=getString(R.string.offline_catalogue) })
         } }
     }
     private fun search() {
-        currentTab="Search"; returnScreen={ search() }; reset("Search")
+        currentTab="Search"; returnScreen={ search() }; reset(getString(R.string.search))
         val bar=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(dp(10),dp(3),dp(10),dp(3)); background=GradientDrawable().apply { setColor(0xFF24212B.toInt());cornerRadius=dp(30).toFloat() } }
         val field=EditText(this).apply {
-            hint="Search programmes";textSize=20f;setTextColor(Color.WHITE);setHintTextColor(0xFFAAA9B2.toInt())
+            hint=getString(R.string.search_programmes);textSize=20f;setTextColor(Color.WHITE);setHintTextColor(0xFFAAA9B2.toInt())
             setSingleLine(true);inputType=InputType.TYPE_CLASS_TEXT;imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             filters=arrayOf(android.text.InputFilter.LengthFilter(200));background=null;setPadding(dp(16),dp(12),dp(16),dp(12));setText(searchQuery)
         }; searchInput=field
         bar.addView(field,LinearLayout.LayoutParams(0,dp(58),1f))
         val mic=ImageButton(this).apply {
-            contentDescription="Search by voice";setImageResource(R.drawable.search_mic);imageTintList=android.content.res.ColorStateList.valueOf(Color.WHITE)
+            contentDescription=getString(R.string.voice);setImageResource(R.drawable.search_mic);imageTintList=android.content.res.ColorStateList.valueOf(Color.WHITE)
             setPadding(dp(14),dp(14),dp(14),dp(14));isFocusable=true
             background=GradientDrawable().apply { shape=GradientDrawable.OVAL;setColor(0xFF393340.toInt()) }
             setOnFocusChangeListener { _,on -> background=GradientDrawable().apply { shape=GradientDrawable.OVAL;setColor(if(on)0xFF63546B.toInt() else 0xFF393340.toInt()) } }
             setOnClickListener {
                 val intent=Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT,"Search Beeb programmes")
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT,getString(R.string.voice_prompt))
                     .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE,java.util.Locale.getDefault().toLanguageTag())
                 runCatching { voiceSearch.launch(intent) }.onFailure {
-                    Toast.makeText(this@MainActivity,"Voice input is unavailable on this device. Use the keyboard instead.",Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MainActivity,getString(R.string.voice_error),Toast.LENGTH_LONG).show()
                     field.requestFocus(); (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(field,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
                 }
             }
@@ -342,7 +386,7 @@ class MainActivity : ComponentActivity() {
                 main.post {
                     if(isDestroyed || searchInput!==field || revision!=searchRevision) return@post
                     results.removeAllViews()
-                    results.addView(label(if(query.isBlank()) "Find programmes by title or description" else "${matches.size} ${if(matches.size==1) "result" else "results"} for “$query”",18f,true))
+                    results.addView(label(if(query.isBlank()) getString(R.string.find_programmes) else resources.getQuantityString(R.plurals.results, matches.size, matches.size, query),18f,true))
                     var shown=0;lateinit var more: TextView
                     fun append() {
                         results.removeView(more); val next=matches.drop(shown).take(if(shown==0)9 else 30);shown+=next.size
@@ -350,7 +394,7 @@ class MainActivity : ComponentActivity() {
                         try { grid(next,::openShow) } finally { content=previous }
                         if(shown<matches.size)results.addView(more)
                     }
-                    more=discoveryText("More results  ›") { append() };append()
+                    more=discoveryText(getString(R.string.more_results)) { append() };append()
                     if(moveFocus) (0 until results.childCount).map {results.getChildAt(it)}.filterIsInstance<LinearLayout>().firstOrNull()?.getChildAt(0)?.requestFocus()
                 }
             }
@@ -366,14 +410,14 @@ class MainActivity : ComponentActivity() {
                 searchUpdate?.let(main::removeCallbacks);render(true);true
             } else false
         }
-        content.addView(discoveryText("Refresh catalogue") { refreshCatalogue(status,true) { render() } })
+        content.addView(discoveryText(getString(R.string.refresh_catalogue)) { refreshCatalogue(status,true) { render() } })
         render();refreshCatalogue(status,false) { render() }
     }
     private fun page(key: String, category: Boolean, number: Int) {
         if (backStack.isEmpty()) backStack.add { browse() }
         returnScreen = { page(key, category, number) }
         load(key.replaceFirstChar(Char::uppercase), { api.page(key, category, number) }) { result ->
-            val bar = LinearLayout(this); if (number > 1) bar.addView(button("‹ Previous") { page(key, category, number - 1) }); bar.addView(label("  Page $number / ${result.totalPages}  ", 18f)); if (number < result.totalPages) bar.addView(button("Next ›") { page(key, category, number + 1) }); content.addView(bar)
+            val bar = LinearLayout(this); if (number > 1) bar.addView(button(getString(R.string.previous)) { page(key, category, number - 1) }); bar.addView(label(getString(R.string.page, number, result.totalPages), 18f)); if (number < result.totalPages) bar.addView(button(getString(R.string.next)) { page(key, category, number + 1) }); content.addView(bar)
             grid(result.shows, ::openShow)
         }
     }
@@ -389,7 +433,7 @@ class MainActivity : ComponentActivity() {
                     val saved = store.isSaved(show)
                     setImageResource(if (saved) R.drawable.bookmark_filled else R.drawable.bookmark_outline)
                     imageTintList = android.content.res.ColorStateList.valueOf(if (saved) pink else Color.WHITE)
-                    contentDescription = if (saved) "Remove saved programme" else "Save programme"
+                    contentDescription = if (saved) getString(R.string.unsave) else getString(R.string.save)
                     tooltipText = contentDescription
                     isSelected = saved
                 }
@@ -397,16 +441,16 @@ class MainActivity : ComponentActivity() {
                 background = backgroundFor(false)
                 setOnFocusChangeListener { _, on -> background = backgroundFor(on) }
                 update()
-                setOnClickListener { store.toggle(show); update(); announceForAccessibility(if (store.isSaved(show)) "Programme saved" else "Programme removed from Saved") }
+                setOnClickListener { store.toggle(show); update(); announceForAccessibility(if (store.isSaved(show)) getString(R.string.saved_notice) else getString(R.string.removed_notice)) }
             }
             pageHeader.addView(bookmark, LinearLayout.LayoutParams(dp(48), dp(48)))
-            if (episodes.isEmpty()) content.addView(label("No episodes available.", 20f))
+            if (episodes.isEmpty()) content.addView(label(getString(R.string.no_episodes), 20f))
             val episodeHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             val groups = episodes.groupBy { it.series }
             fun showSeries(items: List<Programme>, page: Int = 1) {
                 episodeHost.removeAllViews()
                 val previous = content; content = episodeHost
-                if (items.size > 30) { val bar = LinearLayout(this); if (page > 1) bar.addView(button("‹ Previous episodes") { showSeries(items, page - 1) }); if (page * 30 < items.size) bar.addView(button("More episodes ›") { showSeries(items, page + 1) }); content.addView(bar) }
+                if (items.size > 30) { val bar = LinearLayout(this); if (page > 1) bar.addView(button(getString(R.string.previous_episodes)) { showSeries(items, page - 1) }); if (page * 30 < items.size) bar.addView(button(getString(R.string.more_episodes)) { showSeries(items, page + 1) }); content.addView(bar) }
                 grid(items.drop((page - 1) * 30).take(30)) { p ->
                     val index = episodes.indexOfFirst { it.id == p.id }; val candidate = episodes.getOrNull(index + 1)
                     val next = candidate?.takeIf { p.position > 0 && it.position > 0 || p.date.isNotEmpty() && it.date.isNotEmpty() }
@@ -425,7 +469,7 @@ class MainActivity : ComponentActivity() {
                 }
                 groups.forEach { (title, items) ->
                     val tab = TextView(this).apply {
-                        tag = title; text = if (title == "Episodes") "Specials" else title; textSize = 17f; gravity = Gravity.CENTER; isFocusable = true
+                        tag = title; text = if (title == "Episodes") getString(R.string.specials) else title; textSize = 17f; gravity = Gravity.CENTER; isFocusable = true
                         setPadding(dp(22), dp(10), dp(22), dp(10))
                         setOnFocusChangeListener { _, _ -> updateSeries() }
                         setOnClickListener { selected = title; updateSeries(); showSeries(items) }
@@ -452,16 +496,16 @@ class MainActivity : ComponentActivity() {
         val header = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; id=View.generateViewId() }
         header.addView(label(p.title, 14f, true).apply { setTextColor(pink); letterSpacing = .08f; maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END })
         header.addView(label(p.subtitle.ifEmpty { p.title }, 24f).apply { maxLines = 2; ellipsize=android.text.TextUtils.TruncateAt.END; setTypeface(null, Typeface.BOLD) })
-        val date = runCatching { java.time.LocalDate.parse(p.date.take(10)).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.UK)) }.getOrDefault(p.date.take(10))
-        val meta = listOf(p.duration, date, if (p.uhd) { if (p.hdr) "4K HDR available" else "4K available" } else "").filter { it.isNotBlank() }.joinToString("   ·   ")
+        val date = runCatching { java.time.LocalDate.parse(p.date.take(10)).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", resources.configuration.locales[0])) }.getOrDefault(p.date.take(10))
+        val meta = listOf(p.duration, date, if (p.uhd) { if (p.hdr) getString(R.string.hdr_available) else getString(R.string.uhd_available) } else "").filter { it.isNotBlank() }.joinToString("   ·   ")
         header.addView(label(meta, 13f, true).apply { maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END })
         info.addView(header,RelativeLayout.LayoutParams(-1,-2).apply { addRule(RelativeLayout.ALIGN_PARENT_TOP) })
         val description = label(p.summary, 16f).apply { setTextColor(0xFFD5D3DD.toInt()); setLineSpacing(dp(3).toFloat(), 1f) }
-        val descriptionScroll = ScrollView(this).apply { id=View.generateViewId(); contentDescription="Programme description"; isFocusable = true; isFillViewport=false; clipChildren=true; clipToPadding=true; isVerticalScrollBarEnabled=true; addView(description) }
+        val descriptionScroll = ScrollView(this).apply { id=View.generateViewId(); contentDescription=getString(R.string.description); isFocusable = true; isFillViewport=false; clipChildren=true; clipToPadding=true; isVerticalScrollBarEnabled=true; addView(description) }
         val actions = LinearLayout(this).apply { id=View.generateViewId(); gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false }
         val playButton = ImageButton(this).apply {
             setImageResource(R.drawable.beeb_mark); scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(dp(22), dp(13), dp(22), dp(13)); contentDescription = if (store.resume(p) > 0) "Resume" else "Play"
+            setPadding(dp(22), dp(13), dp(22), dp(13)); contentDescription = if (store.resume(p) > 0) getString(R.string.resume) else getString(R.string.play)
             isFocusable = true; isFocusableInTouchMode = true
             fun appearance(on: Boolean) = GradientDrawable().apply { cornerRadius = dp(28).toFloat(); setColor(if (on) Color.WHITE else 0xFFE3DFE7.toInt()) }
             background = appearance(false)
@@ -469,7 +513,7 @@ class MainActivity : ComponentActivity() {
             setOnClickListener { dialog.dismiss(); play(p, next, false) }
         }
         actions.addView(playButton, LinearLayout.LayoutParams(dp(90), dp(54)))
-        if (store.resume(p) > 0) actions.addView(button("Start over") { dialog.dismiss(); play(p, next, true) }, LinearLayout.LayoutParams(-2, dp(54)).apply { marginStart = dp(16) })
+        if (store.resume(p) > 0) actions.addView(button(getString(R.string.restart)) { dialog.dismiss(); play(p, next, true) }, LinearLayout.LayoutParams(-2, dp(54)).apply { marginStart = dp(16) })
         info.addView(actions,RelativeLayout.LayoutParams(-1,dp(58)).apply { addRule(RelativeLayout.ALIGN_PARENT_BOTTOM) })
         info.addView(descriptionScroll,RelativeLayout.LayoutParams(-1,-1).apply { addRule(RelativeLayout.BELOW,header.id); addRule(RelativeLayout.ABOVE,actions.id); topMargin=dp(6); bottomMargin=dp(16) })
         playButton.nextFocusUpId=descriptionScroll.id
@@ -487,15 +531,15 @@ class MainActivity : ComponentActivity() {
         playButton.requestFocus()
     }
     private fun play(p: Programme, next: Programme?, restart: Boolean) { startActivity(Intent(this, PlaybackActivity::class.java).putExtra("episode", p.json().toString()).putExtra("next", next?.json()?.toString()).putExtra("restart", restart)) }
-    private fun saved() { returnScreen = { saved() }; reset("Saved programmes"); val items = store.saved(); if (items.isEmpty()) content.addView(label("Save a programme from its episode page.", 20f, true)); grid(items, ::openShow) }
-    private fun live() { returnScreen = { live() }; load("Live", { api.channels() }) { channels -> grid(channels.map { Programme(it.id, it.title, it.name, image = it.image) }) { p -> startActivity(Intent(this, PlaybackActivity::class.java).putExtra("channel", p.id).putExtra("title", p.title + " · " + p.subtitle)) } } }
+    private fun saved() { returnScreen = { saved() }; reset(getString(R.string.saved_programmes)); val items = store.saved(); if (items.isEmpty()) content.addView(label(getString(R.string.save_hint), 20f, true)); grid(items, ::openShow) }
+    private fun live() { returnScreen = { live() }; load(getString(R.string.live), { api.channels() }) { channels -> grid(channels.map { Programme(it.id, it.title, it.name, image = it.image) }) { p -> startActivity(Intent(this, PlaybackActivity::class.java).putExtra("channel", p.id).putExtra("title", p.title + " · " + p.subtitle)) } } }
     private fun saveBackupToDownloads(bytes: ByteArray) {
         if (android.os.Build.VERSION.SDK_INT < 29) {
             pendingBackup = bytes
-            runCatching { exportBackup.launch("Beeb-UHD-backup.beeb") }.onFailure { pendingBackup?.fill(0); pendingBackup = null; Toast.makeText(this, "No file picker is available. Keep the original TwinVine configuration on your computer.", Toast.LENGTH_LONG).show() }
+            runCatching { exportBackup.launch("Beeb-UHD-backup.beeb") }.onFailure { pendingBackup?.fill(0); pendingBackup = null; Toast.makeText(this, getString(R.string.file_picker), Toast.LENGTH_LONG).show() }
             return
         }
-        showBackupProgress("Saving encrypted backup…")
+        showBackupProgress(getString(R.string.saving))
         io.execute {
             val result = runCatching {
                 val values = android.content.ContentValues().apply {
@@ -511,23 +555,23 @@ class MainActivity : ComponentActivity() {
                 } catch (e: Exception) { contentResolver.delete(uri, null, null); throw e }
             }
             bytes.fill(0)
-            main.post { if (!isDestroyed) { backupProgress?.dismiss(); backupProgress = null; Toast.makeText(this, if (result.isSuccess) "Encrypted backup saved in Downloads/Beeb. Copy it to your computer and keep the password separately." else "Unable to save backup to Downloads", Toast.LENGTH_LONG).show() } }
+            main.post { if (!isDestroyed) { backupProgress?.dismiss(); backupProgress = null; Toast.makeText(this, if (result.isSuccess) getString(R.string.downloads_saved) else getString(R.string.downloads_error), Toast.LENGTH_LONG).show() } }
         }
     }
     private fun showBackupProgress(title: String) {
         backupProgress?.dismiss()
-        backupProgress = AlertDialog.Builder(this).setTitle(title).setMessage("This can take a little while on a TV.").setView(ProgressBar(this)).create().also { it.show() }
+        backupProgress = AlertDialog.Builder(this).setTitle(title).setMessage(getString(R.string.please_wait)).setView(ProgressBar(this)).create().also { it.show() }
     }
     private fun passwordPrompt(title: String, confirm: Boolean, action: (CharArray) -> Unit) {
         val fields = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), 0) }
         fun field(hint: String) = EditText(this).apply { this.hint = hint; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; isSingleLine = true; fields.addView(this) }
-        val first = field("Backup password (at least 12 characters)")
-        val second = if (confirm) field("Repeat password") else null
-        val dialog = AlertDialog.Builder(this).setTitle(title).setView(fields).setPositiveButton(if (confirm) "Save backup" else "Restore", null).setNegativeButton("Cancel", null).create()
+        val first = field(getString(R.string.password))
+        val second = if (confirm) field(getString(R.string.repeat_password)) else null
+        val dialog = AlertDialog.Builder(this).setTitle(title).setView(fields).setPositiveButton(if (confirm) getString(R.string.save_backup) else getString(R.string.restore), null).setNegativeButton(getString(R.string.cancel), null).create()
         dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val password = first.text.toString().toCharArray()
-            if (password.size < 12) { first.error = "Use at least 12 characters"; password.fill('\u0000') }
-            else if (second != null && first.text.toString() != second.text.toString()) { second.error = "Passwords do not match"; password.fill('\u0000') }
+            if (password.size < 12) { first.error = getString(R.string.too_short); password.fill('\u0000') }
+            else if (second != null && first.text.toString() != second.text.toString()) { second.error = getString(R.string.mismatch); password.fill('\u0000') }
             else { first.setText(""); second?.setText(""); dialog.dismiss(); action(password) }
         } }
         dialog.show()
@@ -535,53 +579,72 @@ class MainActivity : ComponentActivity() {
     private fun enableDirectUhd() {
         if(directSetup!=null)return
         val session=UhdSetupSession();directSetup=session
-        val dialog=AlertDialog.Builder(this).setTitle("Enable BBC UHD").setMessage("Downloading and validating UHD setup…")
-            .setView(ProgressBar(this)).setNegativeButton("Cancel") { _,_ -> if(session.cancel() && directSetup===session)directSetup=null }
+        val dialog=AlertDialog.Builder(this).setTitle(getString(R.string.enable_uhd)).setMessage(getString(R.string.setup_progress))
+            .setView(ProgressBar(this)).setNegativeButton(getString(R.string.cancel)) { _,_ -> if(session.cancel() && directSetup===session)directSetup=null }
             .setOnCancelListener { if(session.cancel() && directSetup===session)directSetup=null }.create()
         setupProgress=dialog;dialog.show()
         io.execute {
             val result=runCatching { DirectUhdSetup.enable(api,session) { message -> main.post { if(directSetup===session && !isDestroyed)dialog.setMessage(message) } } }
             main.post { if(directSetup===session && !isDestroyed) {
                 directSetup=null;setupProgress=null;dialog.dismiss();settings()
-                val message=result.fold({ title -> "Connected. BBC returned a 4K HLG stream for $title." },{ error ->
-                    if(error is java.util.concurrent.CancellationException) "Setup cancelled. Your existing setup has been kept."
+                val message=result.fold({ title -> getString(R.string.setup_success, title) },{ error ->
+                    if(error is java.util.concurrent.CancellationException) getString(R.string.setup_cancelled)
                     else if(error is DirectUhdSetup.SetupError) error.message.orEmpty()
-                    else "Could not verify BBC UHD access. Your existing setup has been kept. Check your connection and try again."
+                    else getString(R.string.setup_error)
                 })
-                AlertDialog.Builder(this).setTitle(if(result.isSuccess)"BBC UHD connected" else "BBC UHD setup").setMessage(message).setPositiveButton("OK",null).show()
+                AlertDialog.Builder(this).setTitle(if(result.isSuccess)getString(R.string.setup_connected) else getString(R.string.setup_title)).setMessage(message).setPositiveButton(android.R.string.ok, null).show()
             } }
         }
     }
+    private var languageRow: TextView? = null
+
+    private fun chooseLanguage() {
+        val choices = InterfaceLanguage.entries
+        val selected = InterfaceLanguage.current(this)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.language)
+            .setSingleChoiceItems(choices.map { getString(it.label) }.toTypedArray(), selected.ordinal) { dialog, index ->
+                dialog.dismiss()
+                choices[index].select(this)
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
     private fun settings() {
         returnScreen = { settings() }
-        reset("Settings")
-        content.addView(label("Beeb for Android TV · ${BuildConfig.VERSION_NAME}", 22f))
-        content.addView(label("4K UHD playback", 24f)); content.addView(label(api.vault.status(), 19f, true))
-        content.addView(label("Automatically configure UHD playback on this TV. No computer required.",18f,true))
-        content.addView(discoveryText("Enable BBC UHD") { enableDirectUhd() })
+        reset(getString(R.string.settings))
+        val language = getString(InterfaceLanguage.current(this).label)
+        languageRow = discoveryText(getString(R.string.language_choice, language), ::chooseLanguage)
+        content.addView(languageRow)
+        content.addView(label(getString(R.string.version, BuildConfig.VERSION_NAME), 22f))
+        content.addView(label(getString(R.string.uhd_playback), 24f)); content.addView(label(api.vault.status(this), 19f, true))
+        content.addView(label(getString(R.string.setup_hint),18f,true))
+        content.addView(discoveryText(getString(R.string.enable_uhd)) { enableDirectUhd() })
         content.addView(label(UhdSupport.inspect(this).description, 17f, true))
-        if (api.vault.configured()) content.addView(discoveryText("Export encrypted UHD backup") {
-            passwordPrompt("Protect UHD backup", true) { password -> showBackupProgress("Encrypting UHD backup…"); io.execute {
+        if (api.vault.configured()) content.addView(discoveryText(getString(R.string.export_backup)) {
+            passwordPrompt(getString(R.string.protect_backup), true) { password -> showBackupProgress(getString(R.string.encrypting)); io.execute {
                 val result = runCatching { api.vault.exportBackup(password) }; password.fill('\u0000')
-                main.post { if (!isDestroyed) { backupProgress?.dismiss(); backupProgress = null; result.fold({ bytes -> saveBackupToDownloads(bytes) }, { Toast.makeText(this, "Unable to export this identity", Toast.LENGTH_LONG).show() }) } }
+                main.post { if (!isDestroyed) { backupProgress?.dismiss(); backupProgress = null; result.fold({ bytes -> saveBackupToDownloads(bytes) }, { Toast.makeText(this, getString(R.string.export_error), Toast.LENGTH_LONG).show() }) } }
             } }
         })
-        if (api.vault.configured()) content.addView(discoveryText("Forget UHD identity") { AlertDialog.Builder(this).setMessage("Remove UHD setup from this app?").setPositiveButton("Forget") { _, _ -> api.vault.forget(); settings() }.setNegativeButton("Cancel", null).show() })
-        content.addView(label("TV home", 22f))
-        content.addView(discoveryText("Add live-channel cards to TV home") {
-            val busy = Toast.makeText(this, "Updating live-channel cards…", Toast.LENGTH_SHORT); busy.show()
+        if (api.vault.configured()) content.addView(discoveryText(getString(R.string.forget_identity)) { AlertDialog.Builder(this).setMessage(getString(R.string.forget_question)).setPositiveButton(getString(R.string.forget)) { _, _ -> api.vault.forget(); settings() }.setNegativeButton(getString(R.string.cancel), null).show() })
+        content.addView(label(getString(R.string.tv_home), 22f))
+        content.addView(discoveryText(getString(R.string.add_channels)) {
+            val busy = Toast.makeText(this, getString(R.string.updating_channels), Toast.LENGTH_SHORT); busy.show()
             io.execute { val result = runCatching { LiveHomeChannels.publish(this, api.channels()) }; main.post { if (!isDestroyed) result.fold({ id ->
                 LiveHomeChannels.requestVisible(this, id)
-                Toast.makeText(this, "Live-channel cards published. Visibility and placement depend on your TV launcher.", Toast.LENGTH_LONG).show()
-            }, { Toast.makeText(this, "The launcher could not accept the live-channel row.", Toast.LENGTH_LONG).show() }) } }
+                Toast.makeText(this, getString(R.string.published), Toast.LENGTH_LONG).show()
+            }, { Toast.makeText(this, getString(R.string.launcher_error), Toast.LENGTH_LONG).show() }) } }
         })
-        content.addView(label("Subtitles", 22f))
-        content.addView(discoveryText("Captions on 10-second rewind: ${if (store.autoCaptions()) "On" else "Off"}") {
+        content.addView(label(getString(R.string.subtitles), 22f))
+        fun rewindLabel() = getString(if (store.autoCaptions()) R.string.rewind_on else R.string.rewind_off)
+        content.addView(discoveryText(rewindLabel()) {
             store.autoCaptions(!store.autoCaptions())
-            (content.findFocus() as? TextView)?.text="Captions on 10-second rewind: ${if(store.autoCaptions()) "On" else "Off"}"
+            (content.findFocus() as? TextView)?.text = rewindLabel()
         })
-        content.addView(discoveryText("Android caption appearance settings") { runCatching { startActivity(Intent(android.provider.Settings.ACTION_CAPTIONING_SETTINGS)) }.onFailure { Toast.makeText(this, "Caption settings are unavailable on this device", Toast.LENGTH_LONG).show() } })
-        content.addView(label("Independent BBC player · GPL-3.0-or-later", 17f, true))
+        content.addView(discoveryText(getString(R.string.caption_settings)) { runCatching { startActivity(Intent(android.provider.Settings.ACTION_CAPTIONING_SETTINGS)) }.onFailure { Toast.makeText(this, getString(R.string.caption_error), Toast.LENGTH_LONG).show() } })
+        content.addView(label(getString(R.string.about), 17f, true))
     }
 }
 

@@ -66,7 +66,11 @@ class IdentityVault(context: Context) {
         atomicWrite(file, bytes); atomicWrite(recovery, bytes)
     }
     fun configured() = runCatching { read(); true }.getOrDefault(false)
-    fun status(): String = if (configured()) "UHD identity connected · saved on this TV" else if (file.exists() || recovery.exists()) "Saved UHD identity cannot be unlocked. Use Enable BBC UHD to configure playback again; the existing files have been preserved." else "No UHD setup saved. Select Enable BBC UHD to get started."
+    fun status(context: Context): String = context.getString(when {
+        configured() -> R.string.connected
+        file.exists() || recovery.exists() -> R.string.locked
+        else -> R.string.missing
+    })
     @Synchronized fun forget() {
         android.util.AtomicFile(file).delete(); android.util.AtomicFile(recovery).delete()
         file.resolveSibling("uhd-identity.tmp").delete()
