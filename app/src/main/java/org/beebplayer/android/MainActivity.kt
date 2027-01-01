@@ -158,16 +158,31 @@ class MainActivity : ComponentActivity() {
         val id = reset(title); val spinner = label("Loading…", 18f, true); content.addView(spinner)
         io.execute { val result = runCatching(task); main.post { if (generation == id && !isDestroyed) { content.removeView(spinner); result.fold(done) { error -> content.addView(label(error.message ?: "Unable to load", 19f, true)); content.addView(button("Retry") { load(title, task, done) }) } } } }
     }
-    private fun image(url: String, height: Int) = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF24212A.toInt()); layoutParams = LinearLayout.LayoutParams(-1, dp(height)); contentDescription = null; if (url.isNotEmpty()) Images.load(api, url, this) }
+    private fun image(url: String, heightDp: Int? = null): ImageView {
+        val view = if (heightDp != null) ImageView(this) else object : ImageView(this) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val width = MeasureSpec.getSize(widthMeasureSpec)
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec((width * 9 + 8) / 16, MeasureSpec.EXACTLY))
+            }
+        }
+        view.scaleType = ImageView.ScaleType.CENTER_CROP
+        view.setBackgroundColor(0xFF24212A.toInt())
+        view.layoutParams = LinearLayout.LayoutParams(-1, heightDp?.let(::dp) ?: -2)
+        if (url.isNotEmpty()) Images.load(api, url, view)
+        return view
+    }
     private fun card(p: Programme, action: () -> Unit): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(4), dp(4), dp(4))
         isFocusable = true; isFocusableInTouchMode = true; contentDescription = p.title + " " + p.subtitle
-        val art = image(p.image, 140).apply {
+        val art = image(p.image).apply {
             background = GradientDrawable().apply { setColor(0xFF24212A.toInt()); cornerRadius = dp(8).toFloat() }
             clipToOutline = true
         }
         addView(art)
-        val caption = label(p.subtitle.ifEmpty { p.title }, 17f).apply { maxLines = 2; minLines = 2; setPadding(dp(2), dp(10), dp(2), 0) }
+        val caption = label(p.subtitle.ifEmpty { p.title }, 17f).apply {
+            maxLines = 2; minLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(2), dp(10), dp(2), 0)
+        }
         addView(caption)
         if (p.uhd) addView(label(if (p.hdr) "4K HDR" else "4K", 12f, true))
         setOnFocusChangeListener { _, on ->
@@ -185,12 +200,16 @@ class MainActivity : ComponentActivity() {
         content.addView(HorizontalScrollView(this).apply { clipToPadding = false; addView(line) })
     }
     private fun grid(items: List<Programme>, onSelect: (Programme) -> Unit) {
-        val available = resources.displayMetrics.widthPixels / resources.displayMetrics.density - 116
-        val columns = maxOf(2, (available / 265).toInt())
+        // Reserve the outer and body insets on both sides. Episode titles need wider cards.
+        val available = resources.configuration.screenWidthDp - 2 * (38 + 10)
+        val slot = if (items.any { it.version.isNotEmpty() }) 210 else 170
+        val columns = maxOf(2, (available / (slot * resources.configuration.fontScale.coerceAtLeast(1f))).toInt())
+        fun cell() = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(10), dp(12)) }
         items.chunked(columns).forEach { group ->
             val line = LinearLayout(this)
-            group.forEach { p -> line.addView(card(p) { onSelect(p) }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(10), dp(12)) }) }
-            repeat(columns - group.size) { line.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }; content.addView(line)
+            group.forEach { p -> line.addView(card(p) { onSelect(p) }, cell()) }
+            repeat(columns - group.size) { line.addView(Space(this), cell()) }
+            content.addView(line)
         }
     }
     private fun home() { returnScreen = { home() }; if (homeFeed != null) renderHome() else load("Home", { api.home() }) { homeFeed = it; renderHome() } }
