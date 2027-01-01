@@ -71,20 +71,30 @@ class MainActivity : ComponentActivity() {
     private val rotate = object : Runnable { override fun run() { if (currentTab == "Home" && backStack.isEmpty() && !body.hasFocus()) { featureIndex++; renderHome() }; main.postDelayed(this, 8000) } }
     private val liveRefresh = object : Runnable { override fun run() { if (currentTab == "Live" && backStack.isEmpty()) live(); main.postDelayed(this, 60_000) } }
 
+    private val sideInset get() = resources.displayMetrics.widthPixels / 20
+    private val verticalInset get() = resources.displayMetrics.heightPixels / 20
+    private val contentWidthDp get() = ((resources.displayMetrics.widthPixels - 2 * sideInset) /
+        resources.displayMetrics.density).toInt() - 20 // Body padding is 10dp on each side.
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         api = BbcApi(this); store = LocalStore(this)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) { override fun handleOnBackPressed() { navigateBack() } })
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(ink); setPadding(dp(38), dp(18), dp(38), dp(12)) }
-        val nav = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(ink); setPadding(sideInset, verticalInset, sideInset, verticalInset) }
+        val nav = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
         nav.addView(ImageView(this).apply { setImageResource(R.drawable.beeb_mark) }, LinearLayout.LayoutParams(dp(48), dp(48)))
         for (tab in listOf("Home", "Browse", "Search", "Live", "Saved", "Settings")) {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                minimumHeight = dp(50)
                 isFocusable = true; isFocusableInTouchMode = true; contentDescription = tab
                 setPadding(dp(18), dp(4), dp(18), 0)
-                addView(label(tab, 19f).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, dp(8)) }, LinearLayout.LayoutParams(-2, -2))
+                addView(label(tab, 19f).apply { isSingleLine = true; gravity = Gravity.CENTER; setPadding(0, dp(6), 0, dp(8)) }, LinearLayout.LayoutParams(-2, -2))
                 addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(24), dp(3)))
                 setOnFocusChangeListener { _, _ -> updateTabs() }
                 setOnClickListener {
@@ -93,10 +103,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
             tabViews[tab] = item
-            nav.addView(item, LinearLayout.LayoutParams(-2, dp(50)).apply { marginStart = dp(6) })
+            nav.addView(item, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
         }
         updateTabs()
-        root.addView(nav)
+        nav.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        if (nav.measuredWidth > resources.displayMetrics.widthPixels - 2 * sideInset) {
+            root.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                isFocusable = false
+                addView(nav)
+            })
+        } else root.addView(nav)
         val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(8), dp(10), dp(30)); clipChildren = false }
         scroll.addView(body); root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(24) }); setContentView(root)
@@ -225,8 +242,8 @@ class MainActivity : ComponentActivity() {
     }
     private fun grid(items: List<Programme>, onSelect: (Programme) -> Unit) {
         // Reserve the outer and body insets on both sides. Episode titles need wider cards.
-        val available = resources.configuration.screenWidthDp - 2 * (38 + 10)
-        val slot = if (items.any { it.version.isNotEmpty() }) 210 else 170
+        val available = contentWidthDp
+        val slot = if (items.any { it.version.isNotEmpty() }) 210 else 168
         val columns = maxOf(2, (available / (slot * resources.configuration.fontScale.coerceAtLeast(1f))).toInt())
         fun cell() = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(10), dp(12)) }
         items.chunked(columns).forEach { group ->
@@ -242,7 +259,7 @@ class MainActivity : ComponentActivity() {
         if (feed.features.isNotEmpty()) {
             val panel = FrameLayout(this).apply { isFocusable = true; isFocusableInTouchMode = true }
             // Prefer the artwork ratio, capped to keep the complete card visible on a TV.
-            val height = minOf(((resources.displayMetrics.widthPixels / resources.displayMetrics.density - 96) * 9 / 16).toInt(), (resources.displayMetrics.heightPixels / resources.displayMetrics.density - 128).toInt())
+            val height = minOf((contentWidthDp * 9 / 16).toInt(), (resources.displayMetrics.heightPixels / resources.displayMetrics.density - 128).toInt())
             val art = image("", height)
             panel.addView(art, FrameLayout.LayoutParams(-1, dp(height)))
             val overlay = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(28), dp(18), dp(28), dp(18)); background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x00101016, 0xF0101016.toInt())) }
