@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.beebplayer.android
 
+import android.app.Activity
+import android.app.Instrumentation
 import android.content.Intent
 import android.view.KeyEvent
 import android.view.View
@@ -8,6 +10,9 @@ import android.view.ViewGroup
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 class RefreshFocusTest {
     private val ins = InstrumentationRegistry.getInstrumentation()
@@ -65,6 +70,46 @@ class RefreshFocusTest {
             assertEquals("Weather Two", activity.currentFocus?.contentDescription)
             show.invoke(activity, listOf(three, one))
             assertEquals("Three Three", activity.currentFocus?.contentDescription)
+        }
+    }
+
+    @Test fun lineupCanLaunchWhileAnotherChannelsScheduleIsPending() = withScreen { activity ->
+        val first = Channel("one", "One")
+        val second = Channel("two", "Two")
+        val waiting = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val starts = LinkedBlockingQueue<Intent>()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.component?.className != PlaybackActivity::class.java.name) return null
+                starts.add(intent)
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        ins.addMonitor(monitor)
+        try {
+            ins.runOnMainSync {
+                activity.showLiveLineup(listOf(first, second)) { channel ->
+                    if (channel == second) {
+                        waiting.countDown()
+                        check(release.await(8, TimeUnit.SECONDS))
+                    }
+                    channel.copy(title = "Now on " + channel.name)
+                }
+            }
+            assertTrue(waiting.await(5, TimeUnit.SECONDS))
+            ins.waitForIdleSync()
+            ins.runOnMainSync {
+                val row = content(activity).getChildAt(0) as ViewGroup
+                assertEquals("Now on One One", row.getChildAt(0).contentDescription)
+                assertEquals("Two Two", row.getChildAt(1).contentDescription)
+                assertTrue(row.getChildAt(1).requestFocus())
+            }
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+            assertEquals(second.id, starts.poll(5, TimeUnit.SECONDS)?.getStringExtra("channel"))
+        } finally {
+            release.countDown()
+            ins.removeMonitor(monitor)
         }
     }
 

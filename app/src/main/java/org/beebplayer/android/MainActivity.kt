@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
     private var featureIndex = 0
     private var advanceBanner: (() -> Unit)? = null
     private var liveCards = emptyList<ChannelCard>()
+    private var liveSchedule: java.util.concurrent.Future<*>? = null
     private var refreshingLive = false
     private var returnScreen: () -> Unit = { home() }
     private val rotate = object : Runnable {
@@ -78,7 +79,7 @@ class MainActivity : ComponentActivity() {
     }
     private val liveRefresh = object : Runnable {
         override fun run() {
-            if (liveCards.isNotEmpty() && !refreshingLive) {
+            if (liveCards.isNotEmpty() && liveSchedule?.isDone != false && !refreshingLive) {
                 val screen = generation
                 refreshingLive = true
                 io.execute {
@@ -170,6 +171,8 @@ class MainActivity : ComponentActivity() {
     private fun reset(title: String): Int {
         generation++; searchRevision++; searchTask?.cancel(true); searchInput = null; searchUpdate?.let(main::removeCallbacks); body.removeAllViews()
         advanceBanner = null
+        liveSchedule?.cancel(true)
+        liveSchedule = null
         liveCards = emptyList()
         updateTabs()
         pageHeader = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, dp(8)) }
@@ -527,8 +530,23 @@ class MainActivity : ComponentActivity() {
     private fun live() {
         returnScreen = { live() }
         load("Live", {
-            api.channels().also { check(it.isNotEmpty()) { "No live channels available." } }
-        }, ::showChannels)
+            api.channelLineup().also { check(it.isNotEmpty()) { "No live channels available." } }
+        }) { channels -> showLiveLineup(channels, api::nowPlaying) }
+    }
+
+    internal fun showLiveLineup(channels: List<Channel>, schedule: (Channel) -> Channel) {
+        showChannels(channels)
+        val screen = generation
+        val cards = liveCards
+        liveSchedule = io.submit {
+            channels.forEachIndexed { index, channel ->
+                if (Thread.currentThread().isInterrupted) return@submit
+                val broadcast = schedule(channel)
+                main.post {
+                    if (generation == screen && !isDestroyed) cards[index].update(broadcast)
+                }
+            }
+        }
     }
 
     private inner class ChannelCard(initial: Channel) {
