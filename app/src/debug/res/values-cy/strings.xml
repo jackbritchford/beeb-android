@@ -1,0 +1,5 @@
+<resources>
+    <string name="show_playback_statistics">Dangos ystadegau</string>
+    <string name="hide_playback_statistics">Cuddio ystadegau</string>
+    <string name="playback_statistics_title">YSTADEGAU CHWARAE</string>
+</resources>

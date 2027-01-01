@@ -19,7 +19,6 @@ import androidx.media3.ui.PlayerView
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 internal interface PlaybackOverlay {
     fun addDialogAction(builder: AlertDialog.Builder)
@@ -40,9 +39,9 @@ class NativePlayerExtras(context: Context, private val player: ExoPlayer, privat
     private var activeSkip: Skip? = null
     private var nextEpisode: Programme? = null
     private var firstFrame = false
-    val quality = button("", "Received stream quality") { qualityDialog() }
-    val skip = button("Skip intro", "Skip intro") { activeSkip?.let { player.seekTo(it.endMs); show() } }
-    private val nextButton = button("Play next", "Play next episode") { nextAction() }
+    val quality = button("", context.getString(R.string.quality)) { qualityDialog() }
+    val skip = button(context.getString(R.string.skip_intro), context.getString(R.string.skip_intro)) { activeSkip?.let { player.seekTo(it.endMs); show() } }
+    private val nextButton = button(context.getString(R.string.play_next), context.getString(R.string.play_next_episode)) { nextAction() }
     val play: View get() = playerView.findViewById(androidx.media3.ui.R.id.exo_play_pause)
     val visible: Boolean get() = playerView.isControllerFullyVisible
 
@@ -52,10 +51,10 @@ class NativePlayerExtras(context: Context, private val player: ExoPlayer, privat
         metadata.apply { orientation = LinearLayout.VERTICAL; setPadding(dp(28), dp(18), 0, dp(16)) }
         metadata.addView(label(episode?.title ?: title, 24f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
         episode?.subtitle?.takeIf { it.isNotBlank() }?.let { metadata.addView(label(it, 17f)) }
-        val details = listOfNotNull(episode?.duration?.takeIf { it.isNotBlank() }?.let { "Length: $it" }, broadcastDate(episode?.date.orEmpty()).takeIf { it.isNotBlank() }?.let { "Broadcast: $it" }).joinToString("  ·  ")
+        val details = listOfNotNull(episode?.duration?.takeIf { it.isNotBlank() }?.let { context.getString(R.string.length, it) }, broadcastDate(episode?.date.orEmpty()).takeIf { it.isNotBlank() }?.let { context.getString(R.string.released, it) }).joinToString("  ·  ")
         if (details.isNotEmpty()) metadata.addView(label(details, 14f))
         episode?.summary?.takeIf { it.isNotBlank() }?.let { metadata.addView(label(it, 15f).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }) }
-        metadata.contentDescription = "Programme details. " + listOfNotNull(episode?.title, episode?.subtitle, details, episode?.summary).joinToString(". ")
+        metadata.contentDescription = context.getString(R.string.details) + ". " + listOfNotNull(episode?.title, episode?.subtitle, details, episode?.summary).joinToString(". ")
         for (target in listOf(metadata, quality)) {
             target.id = View.generateViewId()
             target.isFocusable = true
@@ -100,7 +99,13 @@ class NativePlayerExtras(context: Context, private val player: ExoPlayer, privat
     fun ready() { if (!firstFrame) { firstFrame = true; show() } }
     fun update(marker: Skip? = activeSkip, upcoming: Programme? = nextEpisode) {
         activeSkip = marker; nextEpisode = upcoming
-        skip.text = activeSkip?.title.orEmpty(); skip.contentDescription = activeSkip?.title
+        val skipLabel = when (activeSkip?.kind) {
+            Skip.Kind.INTRO -> context.getString(R.string.skip_intro)
+            Skip.Kind.RECAP -> context.getString(R.string.skip_recap)
+            null -> null
+        }
+        skip.text = skipLabel
+        skip.contentDescription = skipLabel
         val nearEnd = upcoming != null && player.duration > 0 && player.duration - player.currentPosition <= 30_000
         val losingFocus = (!nearEnd && nextButton.hasFocus()) || (activeSkip == null && skip.hasFocus())
         skip.visibility = if (activeSkip == null) GONE else VISIBLE
@@ -111,7 +116,7 @@ class NativePlayerExtras(context: Context, private val player: ExoPlayer, privat
         if (quality.text.isEmpty() && quality.hasFocus()) metadata.requestFocus()
         quality.visibility = if (quality.text.isNotEmpty()) VISIBLE else GONE
     }
-    fun replayNotice() { Toast.makeText(context, "Rewound 10 seconds · captions temporarily on", Toast.LENGTH_SHORT).show() }
+    fun replayNotice() { Toast.makeText(context, context.getString(R.string.rewound), Toast.LENGTH_SHORT).show() }
     fun dismissTransientNotice() = Unit
     private fun present(d: Dialog) {
         if (dialog != null) return
@@ -128,15 +133,15 @@ class NativePlayerExtras(context: Context, private val player: ExoPlayer, privat
         d.show()
     }
     private fun detailsDialog() {
-        val info = listOfNotNull(episode?.subtitle?.takeIf { it.isNotBlank() }, episode?.duration?.takeIf { it.isNotBlank() }?.let { "Length: $it" }, broadcastDate(episode?.date.orEmpty()).takeIf { it.isNotBlank() }?.let { "Broadcast: $it" }, episode?.summary?.takeIf { it.isNotBlank() }).joinToString("\n\n")
-        present(AlertDialog.Builder(context).setTitle(episode?.title ?: "Programme details").setMessage(info.ifBlank { "Programme information is unavailable." }).setPositiveButton("Close", null).create())
+        val info = listOfNotNull(episode?.subtitle?.takeIf { it.isNotBlank() }, episode?.duration?.takeIf { it.isNotBlank() }?.let { context.getString(R.string.length, it) }, broadcastDate(episode?.date.orEmpty()).takeIf { it.isNotBlank() }?.let { context.getString(R.string.released, it) }, episode?.summary?.takeIf { it.isNotBlank() }).joinToString("\n\n")
+        present(AlertDialog.Builder(context).setTitle(episode?.title ?: context.getString(R.string.details)).setMessage(info.ifBlank { context.getString(R.string.no_info) }).setPositiveButton(context.getString(R.string.close), null).create())
     }
     internal fun qualityDialog() {
         val f = player.videoFormat ?: return
-        val range = when (f.colorInfo?.colorTransfer) { C.COLOR_TRANSFER_HLG -> "HLG"; C.COLOR_TRANSFER_ST2084 -> "HDR10"; else -> "SDR / unspecified" }
-        val builder = AlertDialog.Builder(context).setTitle("Received stream")
-            .setMessage("${f.width} × ${f.height}\n${f.codecs ?: f.sampleMimeType.orEmpty()}\nHDR: $range\n\n${UhdSupport.inspect(context).description}\n\nCheck the TV's HDR status for its output mode.")
-            .setPositiveButton("Close", null)
+        val range = when (f.colorInfo?.colorTransfer) { C.COLOR_TRANSFER_HLG -> "HLG"; C.COLOR_TRANSFER_ST2084 -> "HDR10"; else -> context.getString(R.string.unspecified) }
+        val builder = AlertDialog.Builder(context).setTitle(context.getString(R.string.received_stream))
+            .setMessage("${f.width} × ${f.height}\n${f.codecs ?: f.sampleMimeType.orEmpty()}\nHDR: $range\n\n${UhdSupport.inspect(context).description}\n\n${context.getString(R.string.check_hdr)}")
+            .setPositiveButton(context.getString(R.string.close), null)
         overlay?.addDialogAction(builder)
         present(builder.create())
     }
@@ -163,7 +168,7 @@ class NativePlayerExtras(context: Context, private val player: ExoPlayer, privat
     private fun broadcastDate(raw: String): String {
         if (raw.isBlank()) return ""
         val date = runCatching { Instant.parse(raw).atZone(java.time.ZoneId.systemDefault()).toLocalDate() }.getOrElse { runCatching { LocalDate.parse(raw.take(10)) }.getOrNull() } ?: return raw
-        return date.format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.UK))
+        return date.format(DateTimeFormatter.ofPattern("d MMM yyyy", resources.configuration.locales[0]))
     }
     companion object {
         const val NORMAL_TIMEOUT_MS = 1500

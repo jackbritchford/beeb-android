@@ -31,14 +31,15 @@ data class Feature(val show: Programme, val image: String, val headline: String,
 data class Home(val features: List<Feature>, val rows: List<Pair<String, List<Programme>>>)
 data class Page(val shows: List<Programme>, val number: Int, val totalPages: Int)
 data class Channel(val id: String, val name: String, val title: String = name, val image: String = "")
-data class Skip(val title: String, val startMs: Long, val endMs: Long) {
+data class Skip(val kind: Kind, val startMs: Long, val endMs: Long) {
+    enum class Kind { INTRO, RECAP }
     fun contains(ms: Long) = ms >= startMs && ms < endMs
     companion object {
         fun parse(version: JSONObject): List<Skip> = version.list("interactions").mapNotNull { j ->
             val p = j.optJSONObject("interaction_points") ?: return@mapNotNull null
             val start = p.optDouble("show_from", Double.NaN); val end = p.optDouble("skip_to", Double.NaN)
             if (j.text("type") != "skip" || j.text("subtype") !in listOf("intro", "recap") || !start.isFinite() || !end.isFinite() || start < 0 || end <= start) null
-            else Skip(if (j.text("subtype") == "intro") "Skip intro" else "Skip recap", (start * 1000).toLong(), (end * 1000).toLong())
+            else Skip(if (j.text("subtype") == "intro") Kind.INTRO else Kind.RECAP, (start * 1000).toLong(), (end * 1000).toLong())
         }
     }
 }

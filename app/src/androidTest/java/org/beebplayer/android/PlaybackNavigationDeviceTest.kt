@@ -42,7 +42,7 @@ internal fun openQualityWithRemote(activity: PlaybackActivity, pauseBetweenKeys:
     press(KEYCODE_DPAD_CENTER)
     waitFor("default Play/Pause focus") { controls.visible && controls.play.hasFocus() }
     press(KEYCODE_DPAD_UP)
-    waitFor("programme details") { activity.currentFocus?.contentDescription?.startsWith("Programme details") == true }
+    waitFor("programme details") { activity.currentFocus?.contentDescription?.startsWith(activity.getString(R.string.details)) == true }
     val details = checkNotNull(activity.currentFocus)
     // A deliberate pause between directions exceeds the ordinary 1.5 s fade.
     if (pauseBetweenKeys) SystemClock.sleep(2000)
@@ -80,13 +80,14 @@ internal fun checkHlsStatistics(activity: PlaybackActivity) {
 @RunWith(AndroidJUnit4::class)
 @OptIn(UnstableApi::class)
 class PlaybackNavigationDeviceTest {
-    private fun assertReceivedStreamTitle() {
+    private fun assertReceivedStreamTitle(activity: PlaybackActivity) {
+        val title = activity.getString(R.string.received_stream)
         // The accessibility window can lag behind the dialogue's focus event.
         val automation = ins.uiAutomation
         val deadline = SystemClock.uptimeMillis() + 4000
         do {
             val root = automation.rootInActiveWindow
-            if (root != null && root.findAccessibilityNodeInfosByText("Received stream").any { it.text.toString() == "Received stream" }) return
+            if (root != null && root.findAccessibilityNodeInfosByText(title).any { it.text.toString() == title }) return
             SystemClock.sleep(50)
         } while (SystemClock.uptimeMillis() < deadline)
         fail("Received stream title missing")
@@ -124,7 +125,7 @@ class PlaybackNavigationDeviceTest {
 
     @Test fun remoteCanReachAndSelectBothHeaderControls() = withPlayer { activity, controls ->
         val details = openQualityWithRemote(activity, pauseBetweenKeys = true)
-        assertReceivedStreamTitle()
+        assertReceivedStreamTitle(activity)
         press(KEYCODE_BACK)
         waitFor("restored badge focus") { activity.hasWindowFocus() && controls.quality.hasFocus() }
         press(KEYCODE_DPAD_LEFT)
@@ -146,7 +147,7 @@ class PlaybackNavigationDeviceTest {
     @Test fun menuOpensQualityAndBackDismissesInOrder() = withPlayer { activity, controls ->
         press(KEYCODE_MENU)
         waitFor("MENU dialogue") { controls.debugDialogShowing() && !activity.hasWindowFocus() }
-        assertReceivedStreamTitle()
+        assertReceivedStreamTitle(activity)
         press(KEYCODE_BACK)
         waitFor("visible transport") { activity.hasWindowFocus() && controls.visible && controls.play.hasFocus() }
         press(KEYCODE_BACK)
@@ -183,7 +184,7 @@ class PlaybackNavigationDeviceTest {
 
     @Test fun receivedStreamCanShowAndHideStatisticsWithoutMenuShortcut() = withPlayer { activity, controls ->
         fun selectAction() {
-            assertReceivedStreamTitle()
+            assertReceivedStreamTitle(activity)
             press(KEYCODE_DPAD_DOWN)
             press(KEYCODE_DPAD_LEFT)
             press(KEYCODE_DPAD_CENTER)

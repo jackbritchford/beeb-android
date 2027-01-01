@@ -20,10 +20,10 @@ data class UhdSupport(val supported: Boolean, val description: String) {
                 }.getOrDefault(false)
             }
             when {
-                !hlg -> UhdSupport(false,"Full HD fallback: Android does not report HLG support for the connected display/output. HDR10 or Dolby Vision support alone is not HLG support.")
-                !main10 -> UhdSupport(false,"Full HD fallback: no compatible 4K HEVC Main 10 decoder was reported by Android.")
-                else -> UhdSupport(true,"This device reports 4K HEVC Main 10 and an HLG display path. Actual quality depends on the programme, connection and decoder; check the TV’s HDR status during playback.")
+                !hlg -> UhdSupport(false, context.getString(R.string.no_hlg))
+                !main10 -> UhdSupport(false, context.getString(R.string.no_decoder))
+                else -> UhdSupport(true, context.getString(R.string.supports_uhd))
             }
-        }.getOrElse { UhdSupport(false,"Full HD fallback: Android could not report UHD decoder/display capabilities.") }
+        }.getOrElse { UhdSupport(false, context.getString(R.string.unknown_support)) }
     }
 }

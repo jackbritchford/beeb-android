@@ -83,6 +83,11 @@ class PlaybackActivity : ComponentActivity() {
             main.postDelayed(this, 300)
         }
     }
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(newBase)
+        InterfaceLanguage.attach(this, newBase)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -99,7 +104,7 @@ class PlaybackActivity : ComponentActivity() {
         root.addView(view, FrameLayout.LayoutParams(-1, -1))
         extras = NativePlayerExtras(this, player, view, episode, intent.getStringExtra("title").orEmpty(), ::playNext)
         root.addView(extras, FrameLayout.LayoutParams(-1, -1))
-        status = text("Finding the best available stream…", 20f).apply { setBackgroundColor(0xCC101016.toInt()); maxWidth = dp(650) }
+        status = text(getString(R.string.finding), 20f).apply { setBackgroundColor(0xCC101016.toInt()); maxWidth = dp(650) }
         root.addView(status, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         setContentView(root)
         captionManager = getSystemService(CAPTIONING_SERVICE) as android.view.accessibility.CaptioningManager
@@ -128,7 +133,7 @@ class PlaybackActivity : ComponentActivity() {
                 playerFailure = error.errorCodeName
                 failureDetail = (error.cause as? androidx.media3.exoplayer.ExoTimeoutException)?.let { "timeout operation ${it.timeoutOperation}" } ?: error.cause?.javaClass?.simpleName.orEmpty()
                 if (source?.uhd == true && !fallback && episode != null) { fallback = true; resume = player.currentPosition; resolve(false) }
-                else { status.text = "Playback unavailable: ${error.errorCodeName}\n${error.cause?.message.orEmpty()}\nPress Back to return."; status.visibility = View.VISIBLE; extras.show() }
+                else { status.text = getString(R.string.playback_error, error.errorCodeName, error.cause?.message.orEmpty()); status.visibility = View.VISIBLE; extras.show() }
                 diagnostic("error-${error.errorCodeName}")
             }
         })
@@ -143,14 +148,14 @@ class PlaybackActivity : ComponentActivity() {
         }
     }
     private fun resolve(allowUhd: Boolean) {
-        status.text = if (fallback) "UHD could not play. Trying HD…" else "Finding the best available stream…"; status.visibility = View.VISIBLE
+        status.text = if (fallback) getString(R.string.fallback) else getString(R.string.finding); status.visibility = View.VISIBLE
         io.execute {
             val result = runCatching {
                 if (BuildConfig.DEBUG && intent.hasExtra("testStream")) {
                     val url = intent.getStringExtra("testStream")!!; require(url.startsWith("https://")); Stream(url, caption = intent.getStringExtra("testCaption").orEmpty())
                 } else episode?.let { api.stream(it, allowUhd && supportsUhd()) } ?: api.live(intent.getStringExtra("channel") ?: error("Missing episode"))
             }
-            main.post { if (alive) result.fold(::prepare) { error -> status.text = error.message ?: "Stream lookup failed"; extras.show(); diagnostic("lookup-failed") } }
+            main.post { if (alive) result.fold(::prepare) { error -> status.text = error.message ?: getString(R.string.lookup_error); extras.show(); diagnostic("lookup-failed") } }
         }
     }
     private fun prepare(stream: Stream) {
