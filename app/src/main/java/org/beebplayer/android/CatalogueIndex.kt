@@ -18,6 +18,10 @@ class CatalogueIndex(context: Context, private val api: BbcApi) {
     private val knownUhd = seed.list("shows").filter { it.optBoolean("uhd") }.map { it.text("id") }.toMutableSet()
     init { knownUhd.addAll(items.filter { it.uhd }.map { it.id }) }
     fun needsRefresh() = System.currentTimeMillis()-updated > 24*60*60_000L
+    fun restoreSaved(entries: List<Programme>): List<Programme> {
+        val byId = items.associateBy { it.id }
+        return entries.map { byId[it.id] ?: it }
+    }
     fun allUhd() = items.filter { it.uhd }.sortedBy { normal(it.title) }
     @Volatile private var searchSource: List<Programme>? = null
     @Volatile private var searchEntries = emptyList<CatalogueSearch.Entry>()

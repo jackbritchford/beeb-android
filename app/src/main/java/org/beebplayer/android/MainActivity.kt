@@ -25,6 +25,7 @@ import android.widget.*
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
+    private lateinit var savedTransfer: SavedTransfer
     private var directSetup: UhdSetupSession? = null
     private var setupProgress: AlertDialog? = null
     private var backupProgress: AlertDialog? = null
@@ -74,6 +75,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         api = BbcApi(this); store = LocalStore(this)
+        savedTransfer = SavedTransfer(this, store) { catalogue.restoreSaved(it) }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) { override fun handleOnBackPressed() { navigateBack() } })
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(ink); setPadding(dp(38), dp(18), dp(38), dp(12)) }
@@ -567,6 +569,8 @@ class MainActivity : ComponentActivity() {
             } }
         })
         if (api.vault.configured()) content.addView(discoveryText("Forget UHD identity") { AlertDialog.Builder(this).setMessage("Remove UHD setup from this app?").setPositiveButton("Forget") { _, _ -> api.vault.forget(); settings() }.setNegativeButton("Cancel", null).show() })
+        content.addView(label("Saved programmes", 22f))
+        content.addView(discoveryText("Transfer saved programmes…") { savedTransfer.show() })
         content.addView(label("TV home", 22f))
         content.addView(discoveryText("Add live-channel cards to TV home") {
             val busy = Toast.makeText(this, "Updating live-channel cards…", Toast.LENGTH_SHORT); busy.show()
