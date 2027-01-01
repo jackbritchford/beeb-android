@@ -12,6 +12,15 @@ data class Progress(val episode: Programme, val next: Programme?, val position: 
 class LocalStore(context: Context) {
     private val prefs = context.getSharedPreferences("BeebLocal", Context.MODE_PRIVATE)
     fun saved(): List<Programme> = runCatching { JSONArray(prefs.getString("saved", "[]")).objects().map(Programme::restore) }.getOrDefault(emptyList())
+    fun addSaved(imported: List<Programme>): Int {
+        val current = saved()
+        val ids = current.mapTo(mutableSetOf()) { it.id }
+        val additions = imported.filter { ids.add(it.id) }
+        if (additions.isNotEmpty()) {
+            prefs.edit().putString("saved", JSONArray((current + additions).map { it.json() }).toString()).apply()
+        }
+        return additions.size
+    }
     fun isSaved(p: Programme) = saved().any { it.id == p.id }
     fun toggle(p: Programme) {
         val all = saved().toMutableList(); if (!all.removeAll { it.id == p.id }) all.add(0, p)

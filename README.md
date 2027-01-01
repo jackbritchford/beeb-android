@@ -14,6 +14,12 @@ An independent native BBC player for Android TV and Google TV. Android 8.0 (API 
 - Received-quality label: 4K HDR requires 2160p video and HDR transfer signalling from the decoder format. A catalogue badge is only an availability hint, not proof of output quality.
 - Automatically configures the app for UHD playback: open **Settings → Enable BBC UHD**. No computer helper is needed.
 
+## Transfer saved programmes
+
+In **Settings → Saved programmes → Transfer saved programmes**, export the list on the first TV and import it on the second. You can choose a JSON file with a file picker or copy `beeb-saved.json` between the TV transfer folders shown by the app. The transfer folder also works with Android Debug Bridge on TVs without a file picker.
+
+The file contains programme IDs and titles. Import keeps existing bookmarks, skips duplicates, and uses the receiving TV’s catalogue for artwork.
+
 ## Download and install
 
 **[Download Beeb for Android TV 0.1.6 — Hotfix](https://github.com/usefulappmaker/beeb-android/releases/tag/v0.1.6)** — signed APK, source and release notes.
