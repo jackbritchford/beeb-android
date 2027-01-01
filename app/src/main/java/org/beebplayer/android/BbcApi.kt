@@ -3,6 +3,10 @@
 package org.beebplayer.android
 
 import android.content.Context
+import android.util.AtomicFile
+import androidx.core.util.readText
+import androidx.core.util.writeText
+import java.io.IOException
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -39,10 +43,29 @@ class BbcApi(private val context: Context) {
         }
     }
     private fun json(url: String) = JSONObject(get(url))
+    private companion object {
+        val homeCacheLock = Any()
+    }
+
     fun home(): Home {
-        val file = context.cacheDir.resolve("home-v1.json")
-        return try { val html = get("https://www.bbc.co.uk/iplayer"); val parsed = Parsing.home(html); file.writeText(html); parsed }
-        catch (e: Exception) { if (file.exists()) Parsing.home(file.readText()) else throw e }
+        val cache = AtomicFile(context.cacheDir.resolve("home-v1.json"))
+        val html: String
+        val fresh = try {
+            html = get("https://www.bbc.co.uk/iplayer")
+            Parsing.home(html)
+        } catch (serviceError: Exception) {
+            val saved = try {
+                val stored = synchronized(homeCacheLock) { cache.readText() }
+                Parsing.home(stored)
+            } catch (_: Exception) { null }
+            return saved ?: throw serviceError
+        }
+        try {
+            synchronized(homeCacheLock) { cache.writeText(html) }
+        } catch (_: IOException) {
+            // The current recommendations are usable even if the disk cache is full.
+        }
+        return fresh
     }
     fun genres() = json("https://ibl.api.bbc.co.uk/ibl/v1/categories").list("categories").filter { it.text("kind") == "genre" }.map { it.text("id") to it.text("title") }
     fun page(key: String, category: Boolean, number: Int): Page {
