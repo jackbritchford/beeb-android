@@ -2,6 +2,7 @@
 package org.beebplayer.android
 
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.ViewCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import android.app.AlertDialog
@@ -199,20 +200,16 @@ class MainActivity : ComponentActivity() {
         }
     }
     internal fun episodeGrid(items: List<Programme>, onSelect: (Programme) -> Unit) {
-        val marks = mutableMapOf<String, TextView>()
+        val marks = mutableMapOf<String, EpisodeWatchedMark>()
         fun episodeCard(p: Programme, action: () -> Unit): View = card(p, action).apply {
             val mark = label("Watched", 14f, true)
             addView(mark)
-            marks[p.id] = mark
+            marks[p.id] = EpisodeWatchedMark(this, mark)
         }
         grid(items, ::episodeCard, onSelect)
         refreshWatched = {
             val watched = store.watchedEpisodes()
-            for ((id, mark) in marks) {
-                val seen = id in watched
-                mark.visibility = if (seen) View.VISIBLE else View.GONE
-                androidx.core.view.ViewCompat.setStateDescription(mark.parent as View, if (seen) "Watched" else null)
-            }
+            for ((id, mark) in marks) mark.update(id in watched)
         }
         refreshWatched?.invoke()
     }
@@ -624,5 +621,19 @@ private object Images {
             val bitmap = runCatching { api.http.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r -> if (!r.isSuccessful) null else r.body?.byteStream()?.use(BitmapFactory::decodeStream) } }.getOrNull()
             if (bitmap != null) { memory.put(url, bitmap); target.post { if (target.tag == url) target.setImageBitmap(bitmap) } }
         }
+    }
+}
+
+internal class EpisodeWatchedMark(private val card: View, private val label: TextView) {
+    private val baseState = ViewCompat.getStateDescription(card)
+
+    fun update(watched: Boolean) {
+        label.visibility = if (watched) View.VISIBLE else View.GONE
+        val description = when {
+            !watched -> baseState
+            baseState.isNullOrBlank() -> label.text
+            else -> "$baseState, ${label.text}"
+        }
+        ViewCompat.setStateDescription(card, description)
     }
 }

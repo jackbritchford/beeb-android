@@ -13,6 +13,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WatchedEpisodesTest {
+    @Test fun watchedMarkPreservesExistingCardStateAcrossUpdates() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val card = android.widget.LinearLayout(instrumentation.targetContext)
+            val label = TextView(card.context).apply { text = "Watched" }
+            card.addView(label)
+            androidx.core.view.ViewCompat.setStateDescription(card, "4K HDR available")
+            val mark = EpisodeWatchedMark(card, label)
+            repeat(2) { mark.update(true) }
+            assertEquals("4K HDR available, Watched", androidx.core.view.ViewCompat.getStateDescription(card))
+            mark.update(false)
+            assertEquals("4K HDR available", androidx.core.view.ViewCompat.getStateDescription(card))
+            assertEquals(View.GONE, label.visibility)
+        }
+    }
+
     @Test fun legacyCompletionSurvivesNewEpisodeAndGridUpdatesOnResume() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences("BeebLocal", 0)
