@@ -24,6 +24,12 @@ class LocalStore(context: Context) {
     fun watchedEpisodes(): Set<String> = prefs.getStringSet("watchedEpisodes", null)
         ?: history().filter { it.completed }.map { it.episode.id }.toSet()
 
+    fun setWatched(episodeId: String, watched: Boolean) {
+        val current = watchedEpisodes()
+        val updated = if (watched) current + episodeId else current - episodeId
+        prefs.edit().putStringSet("watchedEpisodes", updated).apply()
+    }
+
     fun clearWatchedEpisodes() {
         prefs.edit().putStringSet("watchedEpisodes", emptySet()).apply()
     }

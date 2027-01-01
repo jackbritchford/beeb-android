@@ -205,6 +205,20 @@ class MainActivity : ComponentActivity() {
             val mark = label("Watched", 14f, true)
             addView(mark)
             marks[p.id] = EpisodeWatchedMark(this, mark)
+            setOnLongClickListener {
+                val watched = p.id !in store.watchedEpisodes()
+                val actionLabel = if (watched) "Mark as watched" else "Mark as unwatched"
+                AlertDialog.Builder(context)
+                    .setTitle(p.subtitle.ifBlank { p.title })
+                    .setMessage("This changes the watched mark on this TV and keeps your playback position.")
+                    .setPositiveButton(actionLabel) { _, _ ->
+                        store.setWatched(p.id, watched)
+                        refreshWatched?.invoke()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+                true
+            }
         }
         grid(items, ::episodeCard, onSelect)
         refreshWatched = {
@@ -422,6 +436,7 @@ class MainActivity : ComponentActivity() {
             }
             pageHeader.addView(bookmark, LinearLayout.LayoutParams(dp(48), dp(48)))
             if (episodes.isEmpty()) content.addView(label("No episodes available.", 20f))
+            else content.addView(label("Hold OK on an episode to mark it watched or unwatched", 16f, true))
             val episodeHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             val groups = episodes.groupBy { it.series }
             fun showSeries(items: List<Programme>, page: Int = 1) {
@@ -635,5 +650,9 @@ internal class EpisodeWatchedMark(private val card: View, private val label: Tex
             else -> "$baseState, ${label.text}"
         }
         ViewCompat.setStateDescription(card, description)
+        ViewCompat.replaceAccessibilityAction(card,
+            androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,
+            if (watched) "Mark as unwatched" else "Mark as watched"
+        ) { view, _ -> view.performLongClick() }
     }
 }

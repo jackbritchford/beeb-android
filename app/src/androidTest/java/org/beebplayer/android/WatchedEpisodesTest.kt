@@ -2,6 +2,10 @@
 package org.beebplayer.android
 
 import android.content.Intent
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -13,6 +17,71 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WatchedEpisodesTest {
+    @Test fun holdingOkChangesOnlyTheChosenMarkAndPreservesProgress() {
+        val ins = InstrumentationRegistry.getInstrumentation()
+        val context = ins.targetContext
+        val prefs = context.getSharedPreferences("BeebLocal", 0)
+        val previous = prefs.getStringSet("watchedEpisodes", null)?.toSet()
+        val history = prefs.getString("history", null)
+        val first = Programme("m0000001", "Fixture", "Episode one", showId = "b0000001")
+        val second = first.copy(id = "m0000002", subtitle = "Episode two")
+        val store = LocalStore(context)
+        try {
+            prefs.edit().remove("history").putStringSet("watchedEpisodes", setOf(first.id)).apply()
+            store.update(second, null, 23000, 120000)
+            val intent = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_APPLICATION_PREFERENCES)
+            ActivityScenario.launch<MainActivity>(intent).use { screen ->
+                screen.onActivity { it.episodeGrid(listOf(first, second)) { fail("Long press opened playback") } }
+                fun await(label: String, check: () -> Boolean) {
+                    val end = SystemClock.uptimeMillis() + 5000
+                    while (SystemClock.uptimeMillis() < end) {
+                        if (check()) return
+                        SystemClock.sleep(50)
+                    }
+                    fail("Timed out waiting for $label")
+                }
+                lateinit var card: View
+                await("second episode") {
+                    var ready = false
+                    screen.onActivity { activity ->
+                        card = activity.window.decorView.getFocusables(View.FOCUS_FORWARD)
+                            .single { it.contentDescription?.startsWith("Fixture Episode two") == true }
+                        ready = card.isLaidOut && activity.hasWindowFocus() && card.requestFocus()
+                    }
+                    ready
+                }
+                fun choose(label: String, expected: Set<String>) {
+                    val start = SystemClock.uptimeMillis()
+                    val ok = KeyEvent.KEYCODE_DPAD_CENTER
+                    ins.sendKeySync(KeyEvent(start, start, KeyEvent.ACTION_DOWN, ok, 0))
+                    SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + 150L)
+                    ins.sendKeySync(KeyEvent(start, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, ok, 0))
+                    await(label) {
+                        ins.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(label)
+                            ?.firstOrNull { it.isClickable && it.text.toString().equals(label, true) }
+                            ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+                    }
+                    await("restored card focus and mark") {
+                        var ready = false
+                        screen.onActivity { activity ->
+                            val state = androidx.core.view.ViewCompat.getStateDescription(card)
+                            ready = activity.hasWindowFocus() && card.hasFocus() &&
+                                (state?.contains("Watched") == true) == (second.id in expected)
+                        }
+                        ready
+                    }
+                    assertEquals(expected, LocalStore(context).watchedEpisodes())
+                    assertEquals(23000L, store.resume(second))
+                }
+                choose("Cancel", setOf(first.id))
+                choose("Mark as watched", setOf(first.id, second.id))
+                choose("Mark as unwatched", setOf(first.id))
+            }
+        } finally {
+            prefs.edit().putString("history", history).putStringSet("watchedEpisodes", previous).apply()
+        }
+    }
+
     @Test fun watchedMarkPreservesExistingCardStateAcrossUpdates() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync {
