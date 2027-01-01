@@ -4,6 +4,7 @@ package org.beebplayer.android
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.core.view.doOnLayout
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
@@ -314,7 +315,12 @@ class MainActivity : ComponentActivity() {
                 if (page + 1 < pages) paging.addView(button("Next ›") { render(page + 1, 2) })
                 content.addView(paging)
                 returnScreen = { render(page, focusIndex) }
-                content.getFocusables(View.FOCUS_FORWARD).getOrNull(focusIndex)?.requestFocus()
+                val screen = generation
+                content.doOnLayout { layout ->
+                    if (generation == screen) {
+                        layout.getFocusables(View.FOCUS_FORWARD).getOrNull(focusIndex)?.requestFocus()
+                    }
+                }
             }
             render(0, 0)
         }

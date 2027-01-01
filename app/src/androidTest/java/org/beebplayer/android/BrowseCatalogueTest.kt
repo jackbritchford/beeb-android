@@ -51,9 +51,9 @@ class BrowseCatalogueTest {
         try {
             select("Browse")
             select("All programmes   ›")
-            waitFor { firstCard(titles.first()) }
+            waitFor { firstCard(titles.first()) && (activity.currentFocus as? TextView)?.text == "Title A–Z" }
             press()
-            waitFor { firstCard(titles.last()) }
+            waitFor { firstCard(titles.last()) && (activity.currentFocus as? TextView)?.text == "Title Z–A" }
             press(KeyEvent.KEYCODE_DPAD_RIGHT)
             press()
             waitFor { firstCard(expected.first()) }
