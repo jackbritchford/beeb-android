@@ -64,11 +64,12 @@ class SavedTransferTest {
             if (view is ViewGroup) for (i in 0 until view.childCount) yieldAll(views(view.getChildAt(i)))
         }
         fun press(key: Int) { ins.sendKeyDownUpSync(key); ins.waitForIdleSync() }
-        fun awaitLabel(text: String) {
+        fun awaitLabel(text: String, click: Boolean = false) {
             val end = SystemClock.uptimeMillis() + 6000
             do {
                 fun hasLabel(node: AccessibilityNodeInfo): Boolean =
-                    node.text?.toString().equals(text, ignoreCase = true) ||
+                    (node.text?.toString().equals(text, ignoreCase = true) &&
+                        (!click || node.isEnabled && node.performAction(AccessibilityNodeInfo.ACTION_CLICK))) ||
                         (0 until node.childCount).any { index -> node.getChild(index)?.let(::hasLabel) == true }
                 if (ins.uiAutomation.rootInActiveWindow?.let(::hasLabel) == true) return
                 SystemClock.sleep(50)
@@ -79,11 +80,6 @@ class SavedTransferTest {
             awaitLabel("Transfer saved programmes")
             repeat(4) { press(KeyEvent.KEYCODE_DPAD_UP) }
             repeat(option) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
-            press(KeyEvent.KEYCODE_DPAD_CENTER)
-        }
-        fun confirm(label: String) {
-            awaitLabel(label)
-            press(KeyEvent.KEYCODE_DPAD_RIGHT)
             press(KeyEvent.KEYCODE_DPAD_CENTER)
         }
         try {
@@ -108,19 +104,19 @@ class SavedTransferTest {
                 }
                 open()
                 choose(if (useDocument) 0 else 2)
-                if (!useDocument) confirm("Export")
-                awaitLabel("OK"); press(KeyEvent.KEYCODE_BACK)
+                if (!useDocument) awaitLabel("Export", click = true)
+                awaitLabel("OK", click = true)
                 val json = JSONObject(if (document == null) file.readText() else context.contentResolver.openInputStream(document)!!.bufferedReader().use { it.readText() })
                 assertEquals(setOf("id", "title"), json.getJSONArray("programmes").getJSONObject(0).keys().asSequence().toSet())
                 store.toggle(known)
                 open()
                 choose(if (useDocument) 1 else 3)
-                awaitLabel("Cancel"); press(KeyEvent.KEYCODE_BACK)
+                awaitLabel("Cancel", click = true)
                 assertEquals(listOf(existing), store.saved())
                 open()
                 choose(if (useDocument) 1 else 3)
-                confirm("Import")
-                awaitLabel("OK"); press(KeyEvent.KEYCODE_BACK)
+                awaitLabel("Import", click = true)
+                awaitLabel("OK", click = true)
                 assertEquals(listOf(existing, known), store.saved())
             }
         } finally {
