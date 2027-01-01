@@ -45,10 +45,20 @@ class BbcApi(private val context: Context) {
         catch (e: Exception) { if (file.exists()) Parsing.home(file.readText()) else throw e }
     }
     fun genres() = json("https://ibl.api.bbc.co.uk/ibl/v1/categories").list("categories").filter { it.text("kind") == "genre" }.map { it.text("id") to it.text("title") }
-    fun page(key: String, category: Boolean, number: Int): Page {
+    fun page(key: String, category: Boolean, number: Int, recent: Boolean = false): Page {
         require(key.matches(Regex("[a-z0-9-]+")) && number > 0)
         val path = if (category) "categories/$key/programmes" else "atoz/$key/programmes"
-        val body = json("https://ibl.api.bbc.co.uk/ibl/v1/$path?page=$number&per_page=30").getJSONObject(if (category) "category_programmes" else "atoz_programmes")
+        val order = if (category && recent) "&sort=recent" else ""
+        return programmePage(path, if (category) "category_programmes" else "atoz_programmes", number, order)
+    }
+
+    fun channelPage(id: String, number: Int): Page {
+        require(id.matches(Regex("[a-z0-9_]+")) && number > 0)
+        return programmePage("channels/$id/programmes", "channel_programmes", number, "")
+    }
+
+    private fun programmePage(path: String, key: String, number: Int, order: String): Page {
+        val body = json("https://ibl.api.bbc.co.uk/ibl/v1/$path?page=$number&per_page=30$order").getJSONObject(key)
         check(body.optInt("page") == number && body.optInt("per_page") in 1..30 && body.list("elements").size <= 30) { "Unexpected BBC catalogue page" }
         return Page(body.list("elements").map(Programme::show), number, maxOf(1, (body.optInt("count") + body.optInt("per_page") - 1) / body.optInt("per_page")))
     }
@@ -71,8 +81,13 @@ class BbcApi(private val context: Context) {
         val pid=Parsing.pid(id)
         return PlaybackVersions.episode(get("https://ibl.api.bbc.co.uk/ibl/v1/episodes/$pid"),pid)
     }
-    fun channels(): List<Channel> = json("https://ibl.api.bbc.co.uk/ibl/v1/channels").list("channels").filter { it.optBoolean("has_schedule") }.map { j ->
-        val id = j.text("id"); val name = j.text("title")
+    fun channelDirectory(): List<Channel> = json("https://ibl.api.bbc.co.uk/ibl/v1/channels").list("channels")
+        .filter { it.optBoolean("has_schedule") }
+        .map { Channel(it.text("id"), it.text("title")) }
+
+    fun channels(): List<Channel> = channelDirectory().map { channel ->
+        val id = channel.id
+        val name = channel.name
         runCatching {
             val now = Instant.now()
             val current = json("https://ibl.api.bbc.co.uk/ibl/v1/channels/$id/broadcasts?per_page=20").optJSONObject("broadcasts")?.list("elements")?.firstOrNull { b -> !b.optBoolean("blanked") && Instant.parse(b.text("scheduled_start")) <= now && now < Instant.parse(b.text("scheduled_end")) }
