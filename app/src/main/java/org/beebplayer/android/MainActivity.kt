@@ -236,9 +236,17 @@ class MainActivity : ComponentActivity() {
             content.addView(label("Continue Watching", 24f))
             val line = LinearLayout(this)
             history.forEach { record ->
-                val target = record.target ?: record.episode
-                val view = card(target.copy(subtitle = (if (record.completed) "Up next · " else "Resume · ") + target.subtitle)) {
-                    if (record.completed && record.next == null) openShow(Programme(record.episode.showId, record.episode.title)) else episode(target, record.next)
+                val target = record.target
+                val item = target ?: record.episode
+                val action = when {
+                    target == null -> "View programme"
+                    record.completed -> "Up next"
+                    else -> "Resume"
+                }
+                val detail = if (target == null) item.title else item.subtitle.ifBlank { item.title }
+                val view = card(item.copy(subtitle = "$action · $detail")) {
+                    if (target == null) openShow(Programme(item.showId, item.title))
+                    else episode(target, record.nextAfterTarget)
                 }
                 view.setOnLongClickListener { AlertDialog.Builder(this).setMessage("Remove ${record.episode.title} from Continue Watching?").setPositiveButton("Remove") { _, _ -> store.remove(record.episode.showId); renderHome() }.setNegativeButton("Cancel", null).show(); true }
                 line.addView(view, LinearLayout.LayoutParams(dp(250), -2).apply { marginEnd = dp(16) })
@@ -576,6 +584,10 @@ class MainActivity : ComponentActivity() {
             }, { Toast.makeText(this, "The launcher could not accept the live-channel row.", Toast.LENGTH_LONG).show() }) } }
         })
         content.addView(label("Subtitles", 22f))
+        content.addView(discoveryText("Captions on 10-second rewind: ${if (store.autoCaptions()) "On" else "Off"}") {
+            store.autoCaptions(!store.autoCaptions())
+            (content.findFocus() as? TextView)?.text="Captions on 10-second rewind: ${if(store.autoCaptions()) "On" else "Off"}"
+        })
         val sizes = listOf(0, 75, 100, 125, 150, 200)
         val labels = sizes.map { if (it == 0) "Follow Android" else "$it%" }.toTypedArray()
         fun sizeLabel() = "Subtitle size · ${labels[sizes.indexOf(store.subtitleSize())]}"
@@ -593,10 +605,6 @@ class MainActivity : ComponentActivity() {
                 .show()
         }
         content.addView(sizeRow)
-        content.addView(discoveryText("Captions on 10-second rewind: ${if (store.autoCaptions()) "On" else "Off"}") {
-            store.autoCaptions(!store.autoCaptions())
-            (content.findFocus() as? TextView)?.text="Captions on 10-second rewind: ${if(store.autoCaptions()) "On" else "Off"}"
-        })
         content.addView(discoveryText("Android caption appearance settings") { runCatching { startActivity(Intent(android.provider.Settings.ACTION_CAPTIONING_SETTINGS)) }.onFailure { Toast.makeText(this, "Caption settings are unavailable on this device", Toast.LENGTH_LONG).show() } })
         content.addView(label("Independent BBC player · GPL-3.0-or-later", 17f, true))
     }
