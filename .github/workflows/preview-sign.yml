@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 name: Beeb — Sign verified Preview
+run-name: Sign Preview build ${{ github.event.workflow_run.id }}
 on:
   workflow_run:
-    workflows: ["Beeb — Development CI"]
-    types: [completed]
+    workflows: ["Beeb — Preview CI"]
+    types: [in_progress]
 
 permissions: {}
 
@@ -13,11 +14,12 @@ jobs:
       github.run_attempt == '1' && github.ref == 'refs/heads/main' &&
       (github.event.workflow_run.event == 'pull_request' ||
        (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch != 'main')) &&
-      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      contains(fromJSON(vars.BEEB_ALLOWED_ACTOR_IDS || '[]'), format('{0}', github.event.workflow_run.actor.id)) &&
       github.event.workflow_run.head_repository.id == github.event.repository.id &&
       vars.BEEB_PERSISTENT_DEBUG_SIGNING == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 40
     permissions:
       contents: read
       actions: read
@@ -45,7 +47,7 @@ jobs:
 
   sign:
     needs: authorize
-    if: github.run_attempt == '1'
+    if: github.run_attempt == '1' && needs.authorize.outputs.artifact != ''
     environment: preview-pr-signing
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -122,7 +124,7 @@ jobs:
             ${{ runner.temp }}/beeb-download/metadata.json
           if-no-files-found: error
           compression-level: 0
-          retention-days: ${{ github.event.workflow_run.event == 'pull_request' && 3 || 7 }}
+          retention-days: 1
 
       - name: Link signed artifact
         env:
