@@ -24,7 +24,11 @@ data class Programme(val id: String, val title: String, val subtitle: String = "
             val sub = j.text("subtitle")
             return Programme(j.text("id"), j.text("title"), sub, j.fields("synopses", "large", "medium", "small"), artwork(j.optJSONObject("images"), episode = true), v.text("id"), j.text("tleo_id", j.text("id")), v.optBoolean("uhd"), v.optBoolean("hdr"), v.optJSONObject("duration")?.text("text").orEmpty(), if (j.text("slice_id") != "" && sub.contains(": ")) sub.substringBefore(": ") else "Episodes", j.optInt("parent_position"), j.text("release_date_time"))
         }
-        fun show(j: JSONObject) = Programme(j.text("id"), j.text("title"), summary = j.optJSONObject("synopses")?.text("medium").orEmpty(), image = artwork(j.optJSONObject("images")), uhd = j.list("initial_children").any { it.list("versions").any { v -> v.optBoolean("uhd") } })
+        fun show(j: JSONObject): Programme {
+            val uhdVersions = j.list("initial_children").flatMap { it.list("versions") }.filter { it.optBoolean("uhd") }
+            return Programme(j.text("id"), j.text("title"), summary = j.optJSONObject("synopses")?.text("medium").orEmpty(),
+                image = artwork(j.optJSONObject("images")), uhd = uhdVersions.isNotEmpty(), hdr = uhdVersions.any { it.optBoolean("hdr") })
+        }
     }
 }
 data class Feature(val show: Programme, val image: String, val headline: String, val summary: String)

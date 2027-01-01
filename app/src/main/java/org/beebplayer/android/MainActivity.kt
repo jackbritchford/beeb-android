@@ -178,13 +178,37 @@ class MainActivity : ComponentActivity() {
             background = GradientDrawable().apply { setColor(0xFF24212A.toInt()); cornerRadius = dp(8).toFloat() }
             clipToOutline = true
         }
-        addView(art)
+        if (p.uhd) {
+            val quality = if (p.hdr) "4K HDR" else "4K"
+            androidx.core.view.ViewCompat.setStateDescription(this, "$quality available")
+            val badge = TextView(this@MainActivity).apply {
+                text = quality
+                textSize = 14f
+                setTextColor(Color.WHITE)
+                setTypeface(null, Typeface.BOLD)
+                setPadding(dp(8), dp(2), dp(8), dp(2))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                background = GradientDrawable().apply {
+                    setColor(0xFF201B25.toInt())
+                    setStroke(dp(1), 0xFFD2C9D5.toInt())
+                    cornerRadius = dp(5).toFloat()
+                }
+            }
+            addView(FrameLayout(this@MainActivity).apply {
+                addView(art, FrameLayout.LayoutParams(-1, -2))
+                addView(badge, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+                    topMargin = dp(8)
+                    marginEnd = dp(8)
+                })
+            }, LinearLayout.LayoutParams(-1, -2))
+        } else {
+            addView(art)
+        }
         val caption = label(p.subtitle.ifEmpty { p.title }, 17f).apply {
             maxLines = 2; minLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(dp(2), dp(10), dp(2), 0)
         }
         addView(caption)
-        if (p.uhd) addView(label(if (p.hdr) "4K HDR" else "4K", 12f, true))
         setOnFocusChangeListener { _, on ->
             art.foreground = if (on) GradientDrawable().apply { setColor(Color.TRANSPARENT); cornerRadius = dp(8).toFloat(); setStroke(dp(3), Color.WHITE) } else null
             caption.setTextColor(if (on) Color.WHITE else 0xFFCDCCD4.toInt())

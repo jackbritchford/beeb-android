@@ -26,7 +26,7 @@ class ProgrammeGridTest {
             for (episodes in listOf(false, true)) {
                 val items = List(13) {
                     Programme("id-$it", "Programme $it with a long title for testing text wrapping",
-                        version = if (episodes) "version-$it" else "", uhd = it == 1)
+                        version = if (episodes) "version-$it" else "", uhd = it in 1..2, hdr = it == 2)
                 }
                 var columns = 0
                 scenario.onActivity {
@@ -44,6 +44,7 @@ class ProgrammeGridTest {
                         assertEquals(if (episodes) 4 else 5, columns)
                     }
                     val firstCard = first.getChildAt(0) as ViewGroup
+                    val expectedCaptionHeight = firstCard.height - firstCard.getChildAt(0).height
                     val expectedWidth = firstCard.width
                     assertTrue(expectedWidth > 0)
                     var count = 0
@@ -51,7 +52,20 @@ class ProgrammeGridTest {
                         val row = rows.getChildAt(i) as ViewGroup
                         for (j in 0 until row.childCount) {
                             val card = row.getChildAt(j) as? ViewGroup ?: continue
-                            val image = card.getChildAt(0) as ImageView
+                            val art = card.getChildAt(0)
+                            val item = items[count]
+                            val image = if (item.uhd) {
+                                val frame = art as android.widget.FrameLayout
+                                val badge = frame.getChildAt(1) as TextView
+                                val quality = if (item.hdr) "4K HDR" else "4K"
+                                assertEquals(quality, badge.text.toString())
+                                assertEquals("$quality available", androidx.core.view.ViewCompat.getStateDescription(card))
+                                assertTrue(badge.left >= 0 && badge.top >= 0 && badge.right <= frame.width && badge.bottom <= frame.height)
+                                assertFalse(badge.isFocusable)
+                                frame.getChildAt(0) as ImageView
+                            } else art as ImageView
+                            assertEquals("Badge must fit on the artwork", 2, card.childCount)
+                            assertEquals(expectedCaptionHeight, card.height - image.height)
                             assertEquals(expectedWidth.toDouble(), card.width.toDouble(), 1.0)
                             assertEquals(image.width * 9.0 / 16, image.height.toDouble(), 0.51)
                             assertTrue((card.getChildAt(1) as TextView).lineCount <= 2)
