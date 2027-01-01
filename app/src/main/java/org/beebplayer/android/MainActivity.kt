@@ -402,7 +402,7 @@ class MainActivity : ComponentActivity() {
             pageHeader.addView(bookmark, LinearLayout.LayoutParams(dp(48), dp(48)))
             if (episodes.isEmpty()) content.addView(label("No episodes available.", 20f))
             val episodeHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            val groups = episodes.groupBy { it.series }
+            val groups = episodeGroups(episodes, store.latestEpisodesFirst())
             fun showSeries(items: List<Programme>, page: Int = 1) {
                 episodeHost.removeAllViews()
                 val previous = content; content = episodeHost
@@ -567,6 +567,16 @@ class MainActivity : ComponentActivity() {
             } }
         })
         if (api.vault.configured()) content.addView(discoveryText("Forget UHD identity") { AlertDialog.Builder(this).setMessage("Remove UHD setup from this app?").setPositiveButton("Forget") { _, _ -> api.vault.forget(); settings() }.setNegativeButton("Cancel", null).show() })
+        content.addView(label("Episode lists", 22f))
+        fun orderLabel() = if (store.latestEpisodesFirst()) "All series together · Newest release date first" else "Grouped by series"
+        lateinit var order: TextView
+        order = discoveryText(orderLabel()) {
+            store.latestEpisodesFirst(!store.latestEpisodesFirst())
+            order.text = orderLabel()
+            order.announceForAccessibility(order.text)
+        }
+        content.addView(order)
+        content.addView(label("Select to switch layouts for all programmes. Up next stays in playback order.", 18f, true))
         content.addView(label("TV home", 22f))
         content.addView(discoveryText("Add live-channel cards to TV home") {
             val busy = Toast.makeText(this, "Updating live-channel cards…", Toast.LENGTH_SHORT); busy.show()
