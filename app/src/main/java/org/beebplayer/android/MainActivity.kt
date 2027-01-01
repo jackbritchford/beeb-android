@@ -281,8 +281,11 @@ class MainActivity : ComponentActivity() {
     }
     private fun uhdCatalogue() {
         if(backStack.isEmpty()) backStack.add { browse() }
-        returnScreen={ uhdCatalogue() }; reset("4K UHD")
-        val items=catalogue.allUhd()
+        returnScreen = { uhdCatalogue() }
+        load("4K UHD", { catalogue.allUhd() }, ::showUhdCatalogue)
+    }
+
+    private fun showUhdCatalogue(items: List<Programme>) {
         content.addView(label("${items.size} programmes",16f,true))
         var shown=0
         lateinit var more: TextView
@@ -297,7 +300,19 @@ class MainActivity : ComponentActivity() {
         refreshCatalogue(status,false) { if(currentTab=="Browse") uhdCatalogue() }
     }
     private fun refreshCatalogue(status: TextView, force: Boolean, done: () -> Unit) {
-        if(refreshingCatalogue || !force && !catalogue.needsRefresh()) return
+        if (refreshingCatalogue) return
+        if (!force) {
+            io.execute {
+                val stale = runCatching { catalogue.needsRefresh() }
+                main.post {
+                    if (isDestroyed || !status.isAttachedToWindow) return@post
+                    stale.fold({ refresh ->
+                        if (refresh) refreshCatalogue(status, true, done)
+                    }, { status.text = "Unable to read the saved catalogue." })
+                }
+            }
+            return
+        }
         refreshingCatalogue=true;status.text="Updating programme catalogue…"
         io.execute { val result=runCatching { catalogue.refresh() }; main.post {
             refreshingCatalogue=false
