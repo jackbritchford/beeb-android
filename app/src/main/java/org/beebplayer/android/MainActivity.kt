@@ -154,9 +154,24 @@ class MainActivity : ComponentActivity() {
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; clipChildren = false }; body.addView(content)
         return generation
     }
-    private fun <T> load(title: String, task: () -> T, done: (T) -> Unit) {
-        val id = reset(title); val spinner = label("Loading…", 18f, true); content.addView(spinner)
-        io.execute { val result = runCatching(task); main.post { if (generation == id && !isDestroyed) { content.removeView(spinner); result.fold(done) { error -> content.addView(label(error.message ?: "Unable to load", 19f, true)); content.addView(button("Retry") { load(title, task, done) }) } } } }
+    private fun <T> load(title: String, task: () -> T, done: (T) -> Unit) = load(title, task, {}, done)
+
+    private fun <T> load(title: String, task: () -> T, header: () -> Unit, done: (T) -> Unit) {
+        val id = reset(title)
+        header()
+        val spinner = label("Loading…", 18f, true)
+        content.addView(spinner)
+        io.execute {
+            val result = runCatching(task)
+            main.post {
+                if (generation != id || isDestroyed) return@post
+                content.removeView(spinner)
+                result.fold(done) { error ->
+                    content.addView(label(error.message ?: "Unable to load", 19f, true))
+                    content.addView(button("Retry") { load(title, task, header, done) })
+                }
+            }
+        }
     }
     private fun image(url: String, height: Int) = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF24212A.toInt()); layoutParams = LinearLayout.LayoutParams(-1, dp(height)); contentDescription = null; if (url.isNotEmpty()) Images.load(api, url, this) }
     private fun card(p: Programme, action: () -> Unit): View = LinearLayout(this).apply {
@@ -377,29 +392,33 @@ class MainActivity : ComponentActivity() {
             grid(result.shows, ::openShow)
         }
     }
-    private fun openShow(show: Programme) {
-        val previousScreen = returnScreen
-        backStack.add(previousScreen)
-        load(show.title, { api.episodes(show) }) { episodes ->
-            io.execute { runCatching { catalogue.discover(show,episodes) } }
-            content.addView(label(show.summary, 19f, true))
-            val bookmark = ImageButton(this).apply {
-                setPadding(dp(12), dp(12), dp(12), dp(12)); isFocusable = true
-                fun update() {
-                    val saved = store.isSaved(show)
-                    setImageResource(if (saved) R.drawable.bookmark_filled else R.drawable.bookmark_outline)
-                    imageTintList = android.content.res.ColorStateList.valueOf(if (saved) pink else Color.WHITE)
-                    contentDescription = if (saved) "Remove saved programme" else "Save programme"
-                    tooltipText = contentDescription
-                    isSelected = saved
-                }
-                fun backgroundFor(on: Boolean) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (on) 0xFF494650.toInt() else 0xFF24212B.toInt()) }
-                background = backgroundFor(false)
-                setOnFocusChangeListener { _, on -> background = backgroundFor(on) }
-                update()
-                setOnClickListener { store.toggle(show); update(); announceForAccessibility(if (store.isSaved(show)) "Programme saved" else "Programme removed from Saved") }
+    private fun programmeHeader(show: Programme) {
+        if (show.summary.isNotBlank()) content.addView(label(show.summary, 19f, true))
+        val bookmark = ImageButton(this).apply {
+            setPadding(dp(12), dp(12), dp(12), dp(12)); isFocusable = true
+            fun update() {
+                val saved = store.isSaved(show)
+                setImageResource(if (saved) R.drawable.bookmark_filled else R.drawable.bookmark_outline)
+                imageTintList = android.content.res.ColorStateList.valueOf(if (saved) pink else Color.WHITE)
+                contentDescription = if (saved) "Remove saved programme" else "Save programme"
+                tooltipText = contentDescription
+                isSelected = saved
             }
-            pageHeader.addView(bookmark, LinearLayout.LayoutParams(dp(48), dp(48)))
+            fun backgroundFor(on: Boolean) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (on) 0xFF494650.toInt() else 0xFF24212B.toInt()) }
+            background = backgroundFor(false)
+            setOnFocusChangeListener { _, on -> background = backgroundFor(on) }
+            update()
+            setOnClickListener { store.toggle(show); update(); announceForAccessibility(if (store.isSaved(show)) "Programme saved" else "Programme removed from Saved") }
+        }
+        pageHeader.addView(bookmark, LinearLayout.LayoutParams(dp(48), dp(48)))
+    }
+
+    private fun openShow(show: Programme) = openShow(show, api::episodes)
+
+    internal fun openShow(show: Programme, lookup: (Programme) -> List<Programme>) {
+        backStack.add(returnScreen)
+        load(show.title, { lookup(show) }, { programmeHeader(show) }) { episodes ->
+            io.execute { runCatching { catalogue.discover(show,episodes) } }
             if (episodes.isEmpty()) content.addView(label("No episodes available.", 20f))
             val episodeHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             val groups = episodes.groupBy { it.series }
