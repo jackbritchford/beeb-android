@@ -177,14 +177,19 @@ class PlaybackActivity : ComponentActivity() {
         else player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
         extras.play.requestFocus(); extras.show()
     }
+    private fun subtitleScale(): Float {
+        val percent = store.subtitleSize()
+        return if (percent == 0) captionManager.fontScale else percent / 100f
+    }
+
     private fun applyCaptionAppearance() {
         if (!::view.isInitialized || !::captionManager.isInitialized) return
         view.subtitleView?.apply {
-            // BBC TTML can set its own colours and size; let the system caption preferences win.
+            // BBC TTML can set its own colours and size; apply the viewer’s chosen style and size.
             setApplyEmbeddedStyles(false)
             setApplyEmbeddedFontSizes(false)
             setStyle(CaptionStyleCompat.createFromCaptionStyle(captionManager.userStyle))
-            setFractionalTextSize(.040f * captionManager.fontScale)
+            setFractionalTextSize(.040f * subtitleScale())
         }
     }
     override fun onResume() { super.onResume(); applyCaptionAppearance(); extras.overlay?.setActive(true) }
@@ -262,7 +267,7 @@ class PlaybackActivity : ComponentActivity() {
     }
     internal fun debugSnapshot(): JSONObject {
         check(BuildConfig.DEBUG)
-        return JSONObject().put("positionMs", player.currentPosition).put("height", player.videoFormat?.height ?: 0).put("playing", player.isPlaying).put("subtitleTrackCount", player.currentTracks.groups.count { it.type == C.TRACK_TYPE_TEXT }).put("quality", extras.quality.text).put("controlsVisible", extras.visible).put("playLabel", extras.play.contentDescription).put("captionSamples", captionSamples).put("captionsEnabled", !player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)).put("captionFontScale", captionManager.fontScale).put("liveCaptionBridge", source?.liveCaptions != null).put("liveCaptionStatus", source?.liveCaptions?.debugSummary.orEmpty()).put("nativeTextSelected", player.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }).put("failure", playerFailure).put("failureDetail", failureDetail)
+        return JSONObject().put("positionMs", player.currentPosition).put("height", player.videoFormat?.height ?: 0).put("playing", player.isPlaying).put("subtitleTrackCount", player.currentTracks.groups.count { it.type == C.TRACK_TYPE_TEXT }).put("quality", extras.quality.text).put("controlsVisible", extras.visible).put("playLabel", extras.play.contentDescription).put("captionSamples", captionSamples).put("captionsEnabled", !player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)).put("captionFontScale", subtitleScale()).put("liveCaptionBridge", source?.liveCaptions != null).put("liveCaptionStatus", source?.liveCaptions?.debugSummary.orEmpty()).put("nativeTextSelected", player.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }).put("failure", playerFailure).put("failureDetail", failureDetail)
     }
     internal fun debugRewindCheck() {
         check(BuildConfig.DEBUG); restoreCaptions()

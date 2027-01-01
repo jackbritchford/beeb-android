@@ -576,6 +576,23 @@ class MainActivity : ComponentActivity() {
             }, { Toast.makeText(this, "The launcher could not accept the live-channel row.", Toast.LENGTH_LONG).show() }) } }
         })
         content.addView(label("Subtitles", 22f))
+        val sizes = listOf(0, 75, 100, 125, 150, 200)
+        val labels = sizes.map { if (it == 0) "Follow Android" else "$it%" }.toTypedArray()
+        fun sizeLabel() = "Subtitle size · ${labels[sizes.indexOf(store.subtitleSize())]}"
+        lateinit var sizeRow: TextView
+        sizeRow = discoveryText(sizeLabel()) {
+            AlertDialog.Builder(this)
+                .setTitle("Subtitle size")
+                .setSingleChoiceItems(labels, sizes.indexOf(store.subtitleSize())) { dialog, index ->
+                    store.subtitleSize(sizes[index])
+                    sizeRow.text = sizeLabel()
+                    dialog.dismiss()
+                    sizeRow.requestFocus()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+        content.addView(sizeRow)
         content.addView(discoveryText("Captions on 10-second rewind: ${if (store.autoCaptions()) "On" else "Off"}") {
             store.autoCaptions(!store.autoCaptions())
             (content.findFocus() as? TextView)?.text="Captions on 10-second rewind: ${if(store.autoCaptions()) "On" else "Off"}"
