@@ -487,7 +487,7 @@ class MainActivity : ComponentActivity() {
         playButton.requestFocus()
     }
     private fun play(p: Programme, next: Programme?, restart: Boolean) { startActivity(Intent(this, PlaybackActivity::class.java).putExtra("episode", p.json().toString()).putExtra("next", next?.json()?.toString()).putExtra("restart", restart)) }
-    private fun saved(selected: Int? = null, offset: Int = 0, removing: Boolean = false) {
+    private fun saved(selected: Int? = null, offset: Int? = null, removing: Boolean = false) {
         val screen = reset(if (removing) "Choose a programme to remove" else "Saved programmes")
         val items = store.saved()
         if (items.isEmpty()) {
@@ -496,15 +496,25 @@ class MainActivity : ComponentActivity() {
             return
         }
         val scroll = body.parent as ScrollView
+        val pageSize = 30
+        val selectedIndex = (selected ?: 0).coerceIn(items.indices)
+        val first = selectedIndex / pageSize * pageSize
+        val last = minOf(first + pageSize, items.size)
+        fun controls() = LinearLayout(this).apply {
+            if (first > 0) addView(button("‹ Previous") { saved(first - pageSize, removing = removing) })
+            addView(label("  Page ${first / pageSize + 1} of ${(items.size - 1) / pageSize + 1}  ", 18f))
+            if (last < items.size) addView(button("Next ›") { saved(last, removing = removing) })
+        }
         if (removing) {
             pageHeader.addView(button("Cancel") { navigateBack() })
         } else {
             pageHeader.addView(button("Remove…") {
-                backStack.add { saved() }
-                saved(selected = 0, removing = true)
+                val position = scroll.scrollY
+                backStack.add { saved(selected, position) }
+                saved(selected = first, removing = true)
             })
         }
-        grid(items) { show ->
+        grid(items.subList(first, last)) { show ->
             val index = items.indexOf(show)
             val position = scroll.scrollY
             if (removing) {
@@ -515,7 +525,7 @@ class MainActivity : ComponentActivity() {
                         if (generation == screen) {
                             store.removeSaved(show.id)
                             backStack.removeAt(backStack.lastIndex)
-                            saved(index, position)
+                            saved(index, if (index == items.lastIndex && index % pageSize == 0) null else position)
                         }
                     }.show()
             } else {
@@ -523,12 +533,16 @@ class MainActivity : ComponentActivity() {
                 openShow(show)
             }
         }
+        val target = content.getFocusables(View.FOCUS_FORWARD).getOrNull(selectedIndex - first)
+        if (items.size > pageSize) {
+            content.addView(controls(), 0)
+            if (last - first > 1) content.addView(controls())
+        }
         if (selected != null) {
-            val target = content.getFocusables(View.FOCUS_FORWARD).getOrNull(selected.coerceAtMost(items.lastIndex))
             content.post {
                 if (screen == generation) {
                     target?.requestFocus()
-                    scroll.scrollTo(0, offset)
+                    if (offset != null) scroll.scrollTo(0, offset)
                 }
             }
         }
