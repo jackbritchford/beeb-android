@@ -71,20 +71,30 @@ class MainActivity : ComponentActivity() {
     private val rotate = object : Runnable { override fun run() { if (currentTab == "Home" && backStack.isEmpty() && !body.hasFocus()) { featureIndex++; renderHome() }; main.postDelayed(this, 8000) } }
     private val liveRefresh = object : Runnable { override fun run() { if (currentTab == "Live" && backStack.isEmpty()) live(); main.postDelayed(this, 60_000) } }
 
+    private val sideInset get() = resources.displayMetrics.widthPixels / 20
+    private val verticalInset get() = resources.displayMetrics.heightPixels / 20
+    private val contentWidthDp get() = ((resources.displayMetrics.widthPixels - 2 * sideInset) /
+        resources.displayMetrics.density).toInt() - 20 // Body padding is 10dp on each side.
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         api = BbcApi(this); store = LocalStore(this)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) { override fun handleOnBackPressed() { navigateBack() } })
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(ink); setPadding(dp(38), dp(18), dp(38), dp(12)) }
-        val nav = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(ink); setPadding(sideInset, verticalInset, sideInset, verticalInset) }
+        val nav = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
         nav.addView(ImageView(this).apply { setImageResource(R.drawable.beeb_mark) }, LinearLayout.LayoutParams(dp(48), dp(48)))
         for (tab in listOf("Home", "Browse", "Search", "Live", "Saved", "Settings")) {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                minimumHeight = dp(50)
                 isFocusable = true; isFocusableInTouchMode = true; contentDescription = tab
                 setPadding(dp(18), dp(4), dp(18), 0)
-                addView(label(tab, 19f).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, dp(8)) }, LinearLayout.LayoutParams(-2, -2))
+                addView(label(tab, 19f).apply { isSingleLine = true; gravity = Gravity.CENTER; setPadding(0, dp(6), 0, dp(8)) }, LinearLayout.LayoutParams(-2, -2))
                 addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(24), dp(3)))
                 setOnFocusChangeListener { _, _ -> updateTabs() }
                 setOnClickListener {
@@ -93,10 +103,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
             tabViews[tab] = item
-            nav.addView(item, LinearLayout.LayoutParams(-2, dp(50)).apply { marginStart = dp(6) })
+            nav.addView(item, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
         }
         updateTabs()
-        root.addView(nav)
+        nav.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        if (nav.measuredWidth > resources.displayMetrics.widthPixels - 2 * sideInset) {
+            root.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                isFocusable = false
+                addView(nav)
+            })
+        } else root.addView(nav)
         val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(8), dp(10), dp(30)); clipChildren = false }
         scroll.addView(body); root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(24) }); setContentView(root)
@@ -158,18 +175,57 @@ class MainActivity : ComponentActivity() {
         val id = reset(title); val spinner = label("Loading…", 18f, true); content.addView(spinner)
         io.execute { val result = runCatching(task); main.post { if (generation == id && !isDestroyed) { content.removeView(spinner); result.fold(done) { error -> content.addView(label(error.message ?: "Unable to load", 19f, true)); content.addView(button("Retry") { load(title, task, done) }) } } } }
     }
-    private fun image(url: String, height: Int) = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF24212A.toInt()); layoutParams = LinearLayout.LayoutParams(-1, dp(height)); contentDescription = null; if (url.isNotEmpty()) Images.load(api, url, this) }
+    private fun image(url: String, heightDp: Int? = null): ImageView {
+        val view = if (heightDp != null) ImageView(this) else object : ImageView(this) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val width = MeasureSpec.getSize(widthMeasureSpec)
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec((width * 9 + 8) / 16, MeasureSpec.EXACTLY))
+            }
+        }
+        view.scaleType = ImageView.ScaleType.CENTER_CROP
+        view.setBackgroundColor(0xFF24212A.toInt())
+        view.layoutParams = LinearLayout.LayoutParams(-1, heightDp?.let(::dp) ?: -2)
+        if (url.isNotEmpty()) Images.load(api, url, view)
+        return view
+    }
     private fun card(p: Programme, action: () -> Unit): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(4), dp(4), dp(4))
         isFocusable = true; isFocusableInTouchMode = true; contentDescription = p.title + " " + p.subtitle
-        val art = image(p.image, 140).apply {
+        val art = image(p.image).apply {
             background = GradientDrawable().apply { setColor(0xFF24212A.toInt()); cornerRadius = dp(8).toFloat() }
             clipToOutline = true
         }
-        addView(art)
-        val caption = label(p.subtitle.ifEmpty { p.title }, 17f).apply { maxLines = 2; minLines = 2; setPadding(dp(2), dp(10), dp(2), 0) }
+        if (p.uhd) {
+            val quality = if (p.hdr) "4K HDR" else "4K"
+            androidx.core.view.ViewCompat.setStateDescription(this, "$quality available")
+            val badge = TextView(this@MainActivity).apply {
+                text = quality
+                textSize = 14f
+                setTextColor(Color.WHITE)
+                setTypeface(null, Typeface.BOLD)
+                setPadding(dp(8), dp(2), dp(8), dp(2))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                background = GradientDrawable().apply {
+                    setColor(0xFF201B25.toInt())
+                    setStroke(dp(1), 0xFFD2C9D5.toInt())
+                    cornerRadius = dp(5).toFloat()
+                }
+            }
+            addView(FrameLayout(this@MainActivity).apply {
+                addView(art, FrameLayout.LayoutParams(-1, -2))
+                addView(badge, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+                    topMargin = dp(8)
+                    marginEnd = dp(8)
+                })
+            }, LinearLayout.LayoutParams(-1, -2))
+        } else {
+            addView(art)
+        }
+        val caption = label(p.subtitle.ifEmpty { p.title }, 17f).apply {
+            maxLines = 2; minLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(2), dp(10), dp(2), 0)
+        }
         addView(caption)
-        if (p.uhd) addView(label(if (p.hdr) "4K HDR" else "4K", 12f, true))
         setOnFocusChangeListener { _, on ->
             art.foreground = if (on) GradientDrawable().apply { setColor(Color.TRANSPARENT); cornerRadius = dp(8).toFloat(); setStroke(dp(3), Color.WHITE) } else null
             caption.setTextColor(if (on) Color.WHITE else 0xFFCDCCD4.toInt())
@@ -185,12 +241,16 @@ class MainActivity : ComponentActivity() {
         content.addView(HorizontalScrollView(this).apply { clipToPadding = false; addView(line) })
     }
     private fun grid(items: List<Programme>, onSelect: (Programme) -> Unit) {
-        val available = resources.displayMetrics.widthPixels / resources.displayMetrics.density - 116
-        val columns = maxOf(2, (available / 265).toInt())
+        // Reserve the outer and body insets on both sides. Episode titles need wider cards.
+        val available = contentWidthDp
+        val slot = if (items.any { it.version.isNotEmpty() }) 210 else 168
+        val columns = maxOf(2, (available / (slot * resources.configuration.fontScale.coerceAtLeast(1f))).toInt())
+        fun cell() = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(10), dp(12)) }
         items.chunked(columns).forEach { group ->
             val line = LinearLayout(this)
-            group.forEach { p -> line.addView(card(p) { onSelect(p) }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(10), dp(12)) }) }
-            repeat(columns - group.size) { line.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }; content.addView(line)
+            group.forEach { p -> line.addView(card(p) { onSelect(p) }, cell()) }
+            repeat(columns - group.size) { line.addView(Space(this), cell()) }
+            content.addView(line)
         }
     }
     private fun home() { returnScreen = { home() }; if (homeFeed != null) renderHome() else load("Home", { api.home() }) { homeFeed = it; renderHome() } }
@@ -199,7 +259,7 @@ class MainActivity : ComponentActivity() {
         if (feed.features.isNotEmpty()) {
             val panel = FrameLayout(this).apply { isFocusable = true; isFocusableInTouchMode = true }
             // Prefer the artwork ratio, capped to keep the complete card visible on a TV.
-            val height = minOf(((resources.displayMetrics.widthPixels / resources.displayMetrics.density - 96) * 9 / 16).toInt(), (resources.displayMetrics.heightPixels / resources.displayMetrics.density - 128).toInt())
+            val height = minOf((contentWidthDp * 9 / 16).toInt(), (resources.displayMetrics.heightPixels / resources.displayMetrics.density - 128).toInt())
             val art = image("", height)
             panel.addView(art, FrameLayout.LayoutParams(-1, dp(height)))
             val overlay = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(28), dp(18), dp(28), dp(18)); background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x00101016, 0xF0101016.toInt())) }

@@ -34,7 +34,7 @@ class CatalogueIndex(context: Context, private val api: BbcApi) {
     @Synchronized fun discover(show: Programme, episodes: List<Programme>) {
         if(episodes.none { it.uhd }) return
         knownUhd.add(show.id)
-        val p=show.copy(uhd=true,hdr=episodes.any { it.hdr })
+        val p=show.copy(uhd=true,hdr=episodes.any { it.uhd && it.hdr })
         items=items.filterNot { it.id==p.id }+p
         save(items,updated)
     }

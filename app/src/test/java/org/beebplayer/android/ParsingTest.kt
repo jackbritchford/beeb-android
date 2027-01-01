@@ -15,6 +15,20 @@ class ParsingTest {
         assertFalse(Programme.episode(first).hdr)
         assertEquals(Programme.episode(first), Programme.restore(Programme.episode(first).json()))
     }
+    @Test fun hdrBadgeRequiresAnHdrVersionThatAlsoOffersUhd() {
+        val uhd = JSONObject().put("uhd", true).put("hdr", false)
+        val hd = JSONObject().put("uhd", false).put("hdr", true)
+        val child = JSONObject().put("versions", JSONArray().put(hd).put(uhd))
+        val row = JSONObject().put("initial_children", JSONArray().put(child))
+        assertTrue(Programme.show(row).uhd)
+        assertFalse(Programme.show(row).hdr)
+        uhd.put("hdr", true)
+        assertTrue(Programme.show(row).hdr)
+        row.remove("initial_children")
+        assertFalse(Programme.show(row).uhd)
+        assertFalse(Programme.show(row).hdr)
+    }
+
     @Test fun bannerAvoidsLogosAndHandlesQuotedBraces() {
         val episode = JSONObject("""{"id":"m0000001","tleo":{"id":"m0000011"},"title":{"default":"Example } title"},"synopsis":{"small":"A \\\"quoted\\\" story"},"image":{"promotional":"https://example.org/{recipe}/plain.jpg","promotionalWithLogo":"https://example.org/logo.jpg"}}""")
         val state = JSONObject().put("bundles", JSONArray().put(JSONObject().put("id", "editorial").put("title", JSONObject().put("default", "New")).put("entities", JSONArray().put(JSONObject().put("episode", episode)))))
