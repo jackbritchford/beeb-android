@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.beebplayer.android
 
+import androidx.core.view.doOnLayout
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -66,10 +67,24 @@ class MainActivity : ComponentActivity() {
     private val ink = Color.rgb(16, 16, 22)
     private var homeFeed: Home? = null
     private var featureIndex = 0
-    private var banner: View? = null
+    private var advanceBanner: (() -> Unit)? = null
+    private var liveCards = emptyList<ChannelCard>()
+    private var liveSchedule: java.util.concurrent.Future<*>? = null
+    @Volatile private var guideRevision = 0
+    private var guideVisible = false
     private var returnScreen: () -> Unit = { home() }
-    private val rotate = object : Runnable { override fun run() { if (currentTab == "Home" && backStack.isEmpty() && !body.hasFocus()) { featureIndex++; renderHome() }; main.postDelayed(this, 8000) } }
-    private val liveRefresh = object : Runnable { override fun run() { if (currentTab == "Live" && backStack.isEmpty()) live(); main.postDelayed(this, 60_000) } }
+    private val rotate = object : Runnable {
+        override fun run() {
+            if (!body.hasFocus()) advanceBanner?.invoke()
+            main.postDelayed(this, 8000)
+        }
+    }
+    private val liveRefresh = object : Runnable {
+        override fun run() {
+            refreshLiveGuide()
+            main.postDelayed(this, 60_000)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -112,12 +127,16 @@ class MainActivity : ComponentActivity() {
         return true
     }
     override fun onResume() { super.onResume();
+        guideVisible = true
+        refreshLiveGuide()
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             platformBack = android.window.OnBackInvokedCallback { navigateBack() }
             onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, platformBack!!)
         }
  main.postDelayed(rotate, 8000); main.postDelayed(liveRefresh, 60_000); if (::store.isInitialized && currentTab == "Home" && backStack.isEmpty() && homeFeed != null) renderHome() }
     override fun onPause() {
+        guideVisible = false
+        stopLiveGuide()
         if (android.os.Build.VERSION.SDK_INT >= 33) platformBack?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
         platformBack = null
         main.removeCallbacks(rotate); main.removeCallbacks(liveRefresh); super.onPause() }
@@ -144,7 +163,10 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun reset(title: String): Int {
-        generation++; searchRevision++; searchTask?.cancel(true); searchInput = null; searchUpdate?.let(main::removeCallbacks); body.removeAllViews(); banner = null
+        generation++; searchRevision++; searchTask?.cancel(true); searchInput = null; searchUpdate?.let(main::removeCallbacks); body.removeAllViews()
+        advanceBanner = null
+        stopLiveGuide()
+        liveCards = emptyList()
         updateTabs()
         pageHeader = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, dp(8)) }
         if (title != "Home") {
@@ -159,15 +181,20 @@ class MainActivity : ComponentActivity() {
         io.execute { val result = runCatching(task); main.post { if (generation == id && !isDestroyed) { content.removeView(spinner); result.fold(done) { error -> content.addView(label(error.message ?: "Unable to load", 19f, true)); content.addView(button("Retry") { load(title, task, done) }) } } } }
     }
     private fun image(url: String, height: Int) = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF24212A.toInt()); layoutParams = LinearLayout.LayoutParams(-1, dp(height)); contentDescription = null; if (url.isNotEmpty()) Images.load(api, url, this) }
-    private fun card(p: Programme, action: () -> Unit): View = LinearLayout(this).apply {
+    private fun card(
+        p: Programme,
+        art: ImageView = image(p.image, 140),
+        caption: TextView = label(p.subtitle.ifEmpty { p.title }, 17f),
+        action: () -> Unit
+    ): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(4), dp(4), dp(4))
         isFocusable = true; isFocusableInTouchMode = true; contentDescription = p.title + " " + p.subtitle
-        val art = image(p.image, 140).apply {
+        art.apply {
             background = GradientDrawable().apply { setColor(0xFF24212A.toInt()); cornerRadius = dp(8).toFloat() }
             clipToOutline = true
         }
         addView(art)
-        val caption = label(p.subtitle.ifEmpty { p.title }, 17f).apply { maxLines = 2; minLines = 2; setPadding(dp(2), dp(10), dp(2), 0) }
+        caption.apply { maxLines = 2; minLines = 2; setPadding(dp(2), dp(10), dp(2), 0) }
         addView(caption)
         if (p.uhd) addView(label(if (p.hdr) "4K HDR" else "4K", 12f, true))
         setOnFocusChangeListener { _, on ->
@@ -177,23 +204,50 @@ class MainActivity : ComponentActivity() {
         }
         setOnClickListener { action() }
     }
-    private fun row(title: String, programmes: List<Programme>, onSelect: (Programme) -> Unit) {
+    private fun homeRow(index: Int, title: String, programmes: List<Programme>) {
         if (programmes.isEmpty()) return
         content.addView(label(title, 24f))
         val line = LinearLayout(this).apply { clipChildren = false; setPadding(dp(5), dp(5), dp(5), dp(10)) }
-        programmes.forEach { p -> line.addView(card(p) { onSelect(p) }, LinearLayout.LayoutParams(dp(250), -2).apply { marginEnd = dp(16) }) }
+        programmes.forEach { programme ->
+            val key = "row/$index/${programme.id}"
+            val item = card(programme) { openHomeShow(programme, key) }.apply { tag = key }
+            line.addView(item, LinearLayout.LayoutParams(dp(250), -2).apply { marginEnd = dp(16) })
+        }
         content.addView(HorizontalScrollView(this).apply { clipToPadding = false; addView(line) })
     }
     private fun grid(items: List<Programme>, onSelect: (Programme) -> Unit) {
+        gridCards(items.map { p -> card(p) { onSelect(p) } })
+    }
+    private fun gridCards(cards: List<View>) {
         val available = resources.displayMetrics.widthPixels / resources.displayMetrics.density - 116
         val columns = maxOf(2, (available / 265).toInt())
-        items.chunked(columns).forEach { group ->
+        cards.chunked(columns).forEach { group ->
             val line = LinearLayout(this)
-            group.forEach { p -> line.addView(card(p) { onSelect(p) }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(10), dp(12)) }) }
+            group.forEach { view -> line.addView(view, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(10), dp(12)) }) }
             repeat(columns - group.size) { line.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }; content.addView(line)
         }
     }
     private fun home() { returnScreen = { home() }; if (homeFeed != null) renderHome() else load("Home", { api.home() }) { homeFeed = it; renderHome() } }
+    private fun openHomeShow(show: Programme, key: String) {
+        fun rail(item: View?) = (item?.parent?.parent as? HorizontalScrollView)
+        val x = rail(content.findViewWithTag<View>(key))?.scrollX ?: 0
+        val y = (body.parent as ScrollView).scrollY
+        returnScreen = {
+            returnScreen = { home() }
+            renderHome()
+            val screen = generation
+            content.doOnLayout { layout ->
+                if (generation == screen) {
+                    val item = layout.findViewWithTag<View>(key)
+                    (item ?: tabViews["Home"])?.requestFocus()
+                    rail(item)?.scrollTo(x, 0)
+                    (body.parent as ScrollView).scrollTo(0, y)
+                }
+            }
+        }
+        openShow(show)
+    }
+
     private fun renderHome() {
         val feed = homeFeed ?: return; reset("Home")
         if (feed.features.isNotEmpty()) {
@@ -228,8 +282,11 @@ class MainActivity : ComponentActivity() {
                     true
                 } else false
             }
-            panel.setOnClickListener { openShow(feed.features[Math.floorMod(featureIndex, feed.features.size)].show) }
-            updateFeature(); content.addView(panel); banner = panel
+            panel.tag = "featured"
+            panel.setOnClickListener { openHomeShow(feed.features[Math.floorMod(featureIndex, feed.features.size)].show, "featured") }
+            updateFeature()
+            content.addView(panel)
+            if (feed.features.size > 1) advanceBanner = { featureIndex++; updateFeature() }
         }
         val history = store.history()
         if (history.isNotEmpty()) {
@@ -237,15 +294,17 @@ class MainActivity : ComponentActivity() {
             val line = LinearLayout(this)
             history.forEach { record ->
                 val target = record.target ?: record.episode
+                val key = "history/${record.episode.showId}"
                 val view = card(target.copy(subtitle = (if (record.completed) "Up next · " else "Resume · ") + target.subtitle)) {
-                    if (record.completed && record.next == null) openShow(Programme(record.episode.showId, record.episode.title)) else episode(target, record.next)
+                    if (record.completed && record.next == null) openHomeShow(Programme(record.episode.showId, record.episode.title), key) else episode(target, record.next)
                 }
+                view.tag = key
                 view.setOnLongClickListener { AlertDialog.Builder(this).setMessage("Remove ${record.episode.title} from Continue Watching?").setPositiveButton("Remove") { _, _ -> store.remove(record.episode.showId); renderHome() }.setNegativeButton("Cancel", null).show(); true }
                 line.addView(view, LinearLayout.LayoutParams(dp(250), -2).apply { marginEnd = dp(16) })
             }
             content.addView(HorizontalScrollView(this).apply { addView(line) })
         }
-        feed.rows.take(8).forEach { (title, shows) -> row(title, shows, ::openShow) }
+        feed.rows.take(8).forEachIndexed { index, (title, shows) -> homeRow(index, title, shows) }
         content.addView(button("Refresh Home") { homeFeed = null; home() })
     }
     private fun discoveryText(text: String, action: () -> Unit) = TextView(this).apply {
@@ -488,7 +547,102 @@ class MainActivity : ComponentActivity() {
     }
     private fun play(p: Programme, next: Programme?, restart: Boolean) { startActivity(Intent(this, PlaybackActivity::class.java).putExtra("episode", p.json().toString()).putExtra("next", next?.json()?.toString()).putExtra("restart", restart)) }
     private fun saved() { returnScreen = { saved() }; reset("Saved programmes"); val items = store.saved(); if (items.isEmpty()) content.addView(label("Save a programme from its episode page.", 20f, true)); grid(items, ::openShow) }
-    private fun live() { returnScreen = { live() }; load("Live", { api.channels() }) { channels -> grid(channels.map { Programme(it.id, it.title, it.name, image = it.image) }) { p -> startActivity(Intent(this, PlaybackActivity::class.java).putExtra("channel", p.id).putExtra("title", p.title + " · " + p.subtitle)) } } }
+    private fun live() {
+        returnScreen = { live() }
+        load("Live", {
+            api.channelLineup().also { check(it.isNotEmpty()) { "No live channels available." } }
+        }) { channels -> showLiveLineup(channels, api::nowPlaying) }
+    }
+
+    private fun stopLiveGuide() {
+        guideRevision++
+        liveSchedule?.cancel(true)
+        liveSchedule = null
+    }
+
+    private fun refreshLiveGuide() {
+        if (guideVisible && liveCards.isNotEmpty() && liveSchedule?.isDone != false) {
+            startLiveGuide(api::channelLineup, api::nowPlaying, refreshLineup = true)
+        }
+    }
+
+    internal fun showLiveLineup(channels: List<Channel>, schedule: (Channel) -> Channel) {
+        showChannels(channels)
+        if (guideVisible) startLiveGuide({ channels }, schedule, refreshLineup = false)
+    }
+
+    private fun startLiveGuide(lineup: () -> List<Channel>, schedule: (Channel) -> Channel, refreshLineup: Boolean) {
+        val revision = ++guideRevision
+        liveSchedule = io.submit {
+            val channels = try { lineup() } catch (_: Exception) { return@submit }
+            if (channels.isEmpty() || revision != guideRevision) return@submit
+            if (refreshLineup) main.post {
+                if (revision == guideRevision) {
+                    // Directory entries have no schedule. Keep each existing card until its own update arrives.
+                    val previous = liveCards.associateBy { it.channel.id }
+                    showChannels(channels.map { channel -> previous[channel.id]?.channel?.takeIf { it.name == channel.name } ?: channel })
+                }
+            }
+            for ((index, channel) in channels.withIndex()) {
+                if (revision != guideRevision || Thread.currentThread().isInterrupted) return@submit
+                val broadcast = schedule(channel)
+                main.post {
+                    if (revision == guideRevision) liveCards.getOrNull(index)?.update(broadcast)
+                }
+            }
+        }
+    }
+
+    private inner class ChannelCard(initial: Channel) {
+        var channel = initial
+            private set
+        private val art = image(initial.image, 140)
+        private fun Channel.captionText() = if (title.isBlank() || title == name) name else "$name\n$title"
+        private val caption = label(initial.captionText(), 17f).apply {
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val view = card(Programme(initial.id, initial.title, initial.name), art, caption) {
+            startActivity(Intent(this@MainActivity, PlaybackActivity::class.java)
+                .putExtra("channel", channel.id)
+                .putExtra("title", channel.title + " · " + channel.name))
+        }
+
+        fun update(next: Channel) {
+            if (channel == next) return
+            if (next.image != channel.image) {
+                // Invalidate any late response for the preceding broadcast.
+                art.tag = null
+                art.setImageDrawable(null)
+                if (next.image.isNotEmpty()) Images.load(api, next.image, art)
+            }
+            channel = next
+            caption.text = next.captionText()
+            view.contentDescription = next.title + " " + next.name
+        }
+    }
+
+    private fun showChannels(channels: List<Channel>) {
+        // Schedule changes are frequent. Rebuild only for a different lineup or renamed channel.
+        val sameLineup = channels.size == liveCards.size && channels.indices.all { index ->
+            val old = liveCards[index].channel
+            old.id == channels[index].id && old.name == channels[index].name
+        }
+        if (sameLineup) {
+            channels.forEachIndexed { index, channel -> liveCards[index].update(channel) }
+            return
+        }
+        val index = liveCards.indexOfFirst { it.view.hasFocus() }
+        val focused = liveCards.getOrNull(index)?.channel?.id
+        content.removeAllViews()
+        liveCards = channels.map { ChannelCard(it) }
+        gridCards(liveCards.map { it.view })
+        if (focused != null) {
+            val target = liveCards.firstOrNull { it.channel.id == focused }
+                ?: liveCards.getOrNull(index.coerceAtMost(liveCards.lastIndex))
+            target?.view?.requestFocus()
+        }
+    }
+
     private fun saveBackupToDownloads(bytes: ByteArray) {
         if (android.os.Build.VERSION.SDK_INT < 29) {
             pendingBackup = bytes

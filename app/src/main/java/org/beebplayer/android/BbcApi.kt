@@ -71,15 +71,23 @@ class BbcApi(private val context: Context) {
         val pid=Parsing.pid(id)
         return PlaybackVersions.episode(get("https://ibl.api.bbc.co.uk/ibl/v1/episodes/$pid"),pid)
     }
-    fun channels(): List<Channel> = json("https://ibl.api.bbc.co.uk/ibl/v1/channels").list("channels").filter { it.optBoolean("has_schedule") }.map { j ->
-        val id = j.text("id"); val name = j.text("title")
-        runCatching {
-            val now = Instant.now()
-            val current = json("https://ibl.api.bbc.co.uk/ibl/v1/channels/$id/broadcasts?per_page=20").optJSONObject("broadcasts")?.list("elements")?.firstOrNull { b -> !b.optBoolean("blanked") && Instant.parse(b.text("scheduled_start")) <= now && now < Instant.parse(b.text("scheduled_end")) }
-            val e = current?.optJSONObject("episode")
-            Channel(id, name, e?.text("title") ?: name, artwork(e?.optJSONObject("images")))
-        }.getOrDefault(Channel(id, name))
-    }
+    fun channelLineup(): List<Channel> = json("https://ibl.api.bbc.co.uk/ibl/v1/channels").list("channels")
+        .filter { it.optBoolean("has_schedule") }
+        .map { Channel(it.text("id"), it.text("title")) }
+
+    fun channels(): List<Channel> = channelLineup().map(::nowPlaying)
+
+    fun nowPlaying(channel: Channel): Channel = runCatching {
+        val now = Instant.now()
+        val broadcasts = json("https://ibl.api.bbc.co.uk/ibl/v1/channels/${channel.id}/broadcasts?per_page=20")
+            .optJSONObject("broadcasts")?.list("elements").orEmpty()
+        val current = broadcasts.firstOrNull { broadcast ->
+            !broadcast.optBoolean("blanked") && Instant.parse(broadcast.text("scheduled_start")) <= now &&
+                now < Instant.parse(broadcast.text("scheduled_end"))
+        }?.optJSONObject("episode")
+        channel.copy(title = current?.text("title") ?: channel.name, image = artwork(current?.optJSONObject("images")))
+    }.getOrDefault(channel)
+
     private fun selector(xml: String, kind: String): List<String> {
         val parser = Xml.newPullParser(); parser.setInput(StringReader(xml)); var matching = false; val urls = mutableListOf<String>()
         while (parser.eventType != XmlPullParser.END_DOCUMENT) {
