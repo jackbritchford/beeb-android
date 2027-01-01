@@ -62,6 +62,61 @@ class SearchFiltersTest {
         }
     }
 
+    @Test fun channelSelectionWorksWithOrWithoutAQueryAndCombinesWith4k() {
+        val context = ins.targetContext
+        val indexFile = android.util.AtomicFile(context.filesDir.resolve("catalogue-v1.json"))
+        val previous = runCatching { indexFile.readFully() }.getOrNull()
+        fun write(bytes: ByteArray) {
+            val output = indexFile.startWrite()
+            try { output.write(bytes); indexFile.finishWrite(output) }
+            catch (error: Exception) { indexFile.failWrite(output); throw error }
+        }
+        val programmes = listOf(
+            Programme("m0000001", "Planet coast", channel = "BBC One"),
+            Programme("m0000002", "Planet mountains", channel = "BBC Two", uhd = true),
+            Programme("m0000003", "Planet rivers", channel = "BBC Two"),
+            Programme("m0000004", "City", channel = "BBC Two")
+        )
+        try {
+            write(org.json.JSONObject().put("updated", System.currentTimeMillis()).put("shows",
+                org.json.JSONArray(programmes.map { it.json() })).toString().toByteArray())
+            val intent = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_APPLICATION_PREFERENCES)
+            ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+                lateinit var activity: MainActivity
+                scenario.onActivity {
+                    activity = it
+                    views(it.window.decorView).single { v -> v.contentDescription == "Search" }.performClick()
+                }
+                fun select(label: String) {
+                    await(label) {
+                        activity.hasWindowFocus() && views(activity.window.decorView).filterIsInstance<TextView>()
+                            .any { it.text == label && it.isLaidOut && it.requestFocus() }
+                    }
+                    ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+                }
+                fun resultTitles() = views(activity.window.decorView).filter { it.isFocusable }
+                    .mapNotNull { it.contentDescription?.toString()?.trim() }.filter { name -> programmes.any { it.title == name } }
+                select("Channel: All")
+                await("channel picker") { !activity.hasWindowFocus() }
+                repeat(2) { ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN) }
+                ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+                await("BBC Two programmes before typing") { resultTitles() == listOf("City", "Planet mountains", "Planet rivers") }
+                scenario.onActivity { views(it.window.decorView).filterIsInstance<EditText>().single().setText("Planet") }
+                await("two matching channel programmes") { resultTitles() == listOf("Planet mountains", "Planet rivers") }
+                select("4K only: Off")
+                await("channel and UHD together") { resultTitles() == listOf("Planet mountains") }
+                scenario.recreate()
+                scenario.onActivity { activity = it }
+                await("restored channel selection") {
+                    resultTitles() == listOf("Planet mountains") &&
+                        views(activity.window.decorView).filterIsInstance<TextView>().any { it.text == "Channel: BBC Two" }
+                }
+            }
+        } finally {
+            if (previous == null) indexFile.delete() else write(previous)
+        }
+    }
+
     @Test fun remoteSortAndFilterSearchResults() {
         val context = ins.targetContext
         val activity = ins.startActivitySync(Intent(context, MainActivity::class.java)

@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
     private var searchQuery = ""
     private var searchOrder = CatalogueSearch.Order.BEST_MATCH
     private var searchUhdOnly = false
+    private var searchChannel = ""
     private var searchInput: EditText? = null
     private var searchUpdate: Runnable? = null
     private val searchWorker = Executors.newSingleThreadExecutor()
@@ -108,6 +109,7 @@ class MainActivity : ComponentActivity() {
             searchOrder = CatalogueSearch.Order.entries.firstOrNull { it.name == savedSearch.getString("order") }
                 ?: CatalogueSearch.Order.BEST_MATCH
             searchUhdOnly = savedSearch.getBoolean("uhdOnly")
+            searchChannel = savedSearch.getString("channel").orEmpty().take(120)
             search()
         } else if (!handleLaunch(intent)) home()
         io.execute { LiveHomeChannels.refreshIfNeeded(this) }
@@ -118,6 +120,7 @@ class MainActivity : ComponentActivity() {
                 putString("query", searchQuery)
                 putString("order", searchOrder.name)
                 putBoolean("uhdOnly", searchUhdOnly)
+                putString("channel", searchChannel)
             })
         }
         super.onSaveInstanceState(outState)
@@ -356,18 +359,31 @@ class MainActivity : ComponentActivity() {
         content.addView(bar)
         val status=label("",15f,true);content.addView(status)
         val results=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL };content.addView(results)
+        var channels = emptyList<String>()
+        lateinit var channelButton: Button
+        fun channelLabel() = when {
+            searchChannel.isNotEmpty() -> "Channel: $searchChannel"
+            channels.isEmpty() -> "Load channels"
+            else -> "Channel: All"
+        }
         fun render(moveFocus: Boolean = false) {
             if(searchInput!==field) return
             val query=searchQuery; val revision=++searchRevision
             val order = searchOrder
             val uhdOnly = searchUhdOnly
+            val channel = searchChannel
             searchTask?.cancel(true)
             searchTask=searchWorker.submit {
-                val matches=try { catalogue.search(query, order, uhdOnly) } catch (_: java.util.concurrent.CancellationException) { return@submit }
+                val matches=try { catalogue.search(query, order, uhdOnly, channel) } catch (_: java.util.concurrent.CancellationException) { return@submit }
+                val choices = catalogue.indexedChannels
                 main.post {
                     if(isDestroyed || searchInput!==field || revision!=searchRevision) return@post
+                    channels = choices
+                    channelButton.text = channelLabel()
                     results.removeAllViews()
                     val message = when {
+                        query.isBlank() && channel.isNotEmpty() -> "${matches.size} programmes on $channel"
+                        query.isNotBlank() && channel.isNotEmpty() && matches.isEmpty() -> "No results for “$query” on $channel."
                         query.isBlank() -> "Find programmes by title or description"
                         uhdOnly && matches.isEmpty() -> "No 4K results for “$query”. Turn off 4K only to search all programmes."
                         else -> "${matches.size} ${if(matches.size==1) "result" else "results"} for “$query”"
@@ -416,6 +432,31 @@ class MainActivity : ComponentActivity() {
         }
         filter.id = R.id.search_uhd_filter
         pageHeader.addView(filter, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) })
+        channelButton = button(channelLabel()) {
+            if (channels.isEmpty() && searchChannel.isEmpty()) {
+                refreshCatalogue(status, true) { render() }
+            } else {
+                val choices = (listOf("") + channels + listOf(searchChannel)).distinct()
+                val labels = choices.map { it.ifEmpty { "All channels" } }.toTypedArray()
+                AlertDialog.Builder(this).setTitle("Programme channel")
+                    .setSingleChoiceItems(labels, choices.indexOf(searchChannel)) { dialog, index ->
+                        searchChannel = choices[index]
+                        channelButton.text = channelLabel()
+                        dialog.dismiss()
+                        render()
+                    }.show()
+            }
+        }.apply {
+            id = R.id.search_channel_filter
+            setSingleLine()
+            maxWidth = dp(240)
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        if (resources.configuration.screenWidthDp >= 900 && resources.configuration.fontScale <= 1.2f) {
+            pageHeader.addView(channelButton, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        } else {
+            content.addView(channelButton, content.indexOfChild(bar) + 1, LinearLayout.LayoutParams(-2, -2))
+        }
         field.addTextChangedListener(object:android.text.TextWatcher {
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) { searchQuery=s.toString().take(200); searchRevision++; searchTask?.cancel(true); searchUpdate?.let(main::removeCallbacks);searchUpdate=Runnable { render() };main.postDelayed(searchUpdate!!,350) }

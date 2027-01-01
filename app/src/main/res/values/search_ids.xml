@@ -3,4 +3,5 @@
     <item name="search_sort" type="id" />
     <item name="search_uhd_filter" type="id" />
     <item name="search_voice" type="id" />
+    <item name="search_channel_filter" type="id" />
 </resources>

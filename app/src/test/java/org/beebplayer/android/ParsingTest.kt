@@ -15,6 +15,19 @@ class ParsingTest {
         assertFalse(Programme.episode(first).hdr)
         assertEquals(Programme.episode(first), Programme.restore(Programme.episode(first).json()))
     }
+    @Test fun programmeChannelsUseTheCatalogueBrandAndSurviveOfflineStorage() {
+        val brand = JSONObject().put("id", "bbc_alba").put("titles", JSONObject().put("medium", "BBC ALBA"))
+        val row = JSONObject().put("id", "m0000001").put("title", "Programme").put("master_brand", brand)
+        val tagged = Programme.show(row)
+        assertEquals("BBC ALBA", tagged.channel)
+        assertEquals(tagged, Programme.restore(tagged.json()))
+        val legacy = Programme.restore(JSONObject().put("id", "old").put("title", "Untagged programme"))
+        assertEquals("", legacy.channel)
+        val index = CatalogueSearch.index(listOf(legacy, tagged))
+        assertEquals(listOf(tagged), CatalogueSearch.search(index, "", channel = "BBC ALBA"))
+        assertEquals(2, CatalogueSearch.search(index, "programme").size)
+    }
+
     @Test fun bannerAvoidsLogosAndHandlesQuotedBraces() {
         val episode = JSONObject("""{"id":"m0000001","tleo":{"id":"m0000011"},"title":{"default":"Example } title"},"synopsis":{"small":"A \\\"quoted\\\" story"},"image":{"promotional":"https://example.org/{recipe}/plain.jpg","promotionalWithLogo":"https://example.org/logo.jpg"}}""")
         val state = JSONObject().put("bundles", JSONArray().put(JSONObject().put("id", "editorial").put("title", JSONObject().put("default", "New")).put("entities", JSONArray().put(JSONObject().put("episode", episode)))))

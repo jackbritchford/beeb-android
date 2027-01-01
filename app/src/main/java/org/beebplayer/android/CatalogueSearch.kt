@@ -14,12 +14,12 @@ object CatalogueSearch {
     data class Entry(val programme: Programme,val title: String,val searchable: String)
     private fun checkCancelled() { if(Thread.currentThread().isInterrupted)throw CancellationException() }
     fun index(items: List<Programme>): List<Entry> = items.map { p -> checkCancelled(); Entry(p,normal(p.title),normal(p.title+" "+p.summary)) }
-    fun search(index: List<Entry>, query: String, order: Order = Order.BEST_MATCH, uhdOnly: Boolean = false): List<Programme> {
-        val needle=normal(query.trim());if(needle.isEmpty())return emptyList()
-        val words=needle.split(whitespace)
+    fun search(index: List<Entry>, query: String, order: Order = Order.BEST_MATCH, uhdOnly: Boolean = false, channel: String = ""): List<Programme> {
+        val needle=normal(query.trim());if(needle.isEmpty() && channel.isEmpty())return emptyList()
+        val words = if (needle.isEmpty()) emptyList() else needle.split(whitespace)
         val matches = index.filter {
             checkCancelled()
-            (!uhdOnly || it.programme.uhd) && words.all(it.searchable::contains)
+            (!uhdOnly || it.programme.uhd) && (channel.isEmpty() || it.programme.channel == channel) && words.all(it.searchable::contains)
         }
         val comparator = when (order) {
             Order.BEST_MATCH -> compareBy<Entry> {
