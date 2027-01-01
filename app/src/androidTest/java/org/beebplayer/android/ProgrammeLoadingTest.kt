@@ -34,6 +34,19 @@ class ProgrammeLoadingTest {
             prefs.edit().remove("saved").apply()
             val intent = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_APPLICATION_PREFERENCES)
             ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+                fun awaitView(predicate: (View) -> Boolean, focus: Boolean = false) {
+                    val deadline = SystemClock.uptimeMillis() + 5000
+                    do {
+                        var found = false
+                        scenario.onActivity { activity ->
+                            val view = views(activity.window.decorView).firstOrNull(predicate)
+                            found = view != null && view.isShown && view.isLaidOut && (!focus || view.requestFocus())
+                        }
+                        if (found) return
+                        SystemClock.sleep(50)
+                    } while (SystemClock.uptimeMillis() < deadline)
+                    fail("Programme details did not become available")
+                }
                 scenario.onActivity { activity ->
                     activity.openShow(show) {
                         if (calls.incrementAndGet() == 1) {
@@ -44,25 +57,14 @@ class ProgrammeLoadingTest {
                     }
                     val all = views(activity.window.decorView)
                     assertTrue(all.filterIsInstance<TextView>().any { it.text == show.summary })
-                    assertTrue(all.first { it.contentDescription == "Save programme" }.requestFocus())
                 }
+                awaitView({ it.contentDescription == "Save programme" }, focus = true)
                 ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
                 ins.waitForIdleSync()
-                assertTrue(LocalStore(context).isSaved(show))
-                gate.countDown()
-                fun awaitView(predicate: (View) -> Boolean, focus: Boolean = false) {
-                    val deadline = SystemClock.uptimeMillis() + 5000
-                    do {
-                        var found = false
-                        scenario.onActivity { activity ->
-                            val view = views(activity.window.decorView).firstOrNull(predicate)
-                            found = view != null && (!focus || view.requestFocus())
-                        }
-                        if (found) return
-                        SystemClock.sleep(50)
-                    } while (SystemClock.uptimeMillis() < deadline)
-                    fail("Programme details did not become available")
+                scenario.onActivity { activity ->
+                    assertTrue("OK on bookmark should save the programme; focused view: ${activity.currentFocus?.contentDescription}", LocalStore(context).isSaved(show))
                 }
+                gate.countDown()
                 awaitView({ it is TextView && it.text == "Retry" }, focus = true)
                 ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
                 awaitView({ it.contentDescription == "Offline fixture Episode one" })
