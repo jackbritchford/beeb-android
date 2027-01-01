@@ -33,6 +33,11 @@ class BrowsePageTest {
 
     private fun MainActivity.views() = window.decorView.descendants()
 
+    private fun MainActivity.letterRail(): HorizontalScrollView {
+        val letter = views().filterIsInstance<TextView>().single { it.isFocusable && it.text == "Z" }
+        return generateSequence(letter.parent) { it.parent }.filterIsInstance<HorizontalScrollView>().first()
+    }
+
     @Test fun backRestoresLetterAndCategoryWithoutRefetchingTheDirectory() {
         val reads = AtomicInteger()
         val client = OkHttpClient.Builder().addInterceptor { chain ->
@@ -77,7 +82,7 @@ class BrowsePageTest {
                 }
                 var oldOffset = 0
                 awaitView("The letter rail did not scroll to Z") {
-                    oldOffset = it.views().filterIsInstance<HorizontalScrollView>().single().scrollX
+                    oldOffset = it.letterRail().scrollX
                     title != "Z" || oldOffset > 0
                 }
                 ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
@@ -87,7 +92,7 @@ class BrowsePageTest {
                 ins.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                 awaitView("Back lost the selected Browse choice $title") { activity ->
                     (activity.currentFocus as? TextView)?.text == title &&
-                        activity.views().filterIsInstance<HorizontalScrollView>().single().scrollX == oldOffset
+                        activity.letterRail().scrollX == oldOffset
                 }
             }
             assertEquals(1, reads.get())
