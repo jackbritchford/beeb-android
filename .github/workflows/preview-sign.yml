@@ -4,7 +4,8 @@ run-name: Sign Preview build ${{ github.event.workflow_run.id }}
 on:
   workflow_run:
     workflows: ["Beeb — Preview CI"]
-    types: [in_progress]
+    # Each job can move the run back into progress. Start once on the initial request.
+    types: [requested]
 
 permissions: {}
 
