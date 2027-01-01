@@ -61,6 +61,21 @@ adb -s TEST_DEVICE_SERIAL install ./*.apk
 
 For an existing Preview, compare the signer first. Use `adb -s TEST_DEVICE_SERIAL shell pm path org.beebplayer.android.debug`, then `adb -s TEST_DEVICE_SERIAL pull DEVICE_BASE_APK_PATH installed.apk` with the returned base path minus the `package:` prefix. Run `apksigner verify --print-certs installed.apk`. Use `adb -s TEST_DEVICE_SERIAL install -r DOWNLOADED_FILE.apk` only for matching certificates and a compatible versionCode. For `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, preserve the existing installation and use a separate device or rebuild with its original key. Uninstalling removes local app data.
 
+### Check the shared Gradle cache
+
+Before a batch of PRs, after changing Gradle inputs on `main`, or after a long idle period, check the shared cache from a trusted checkout. Replace `OWNER/REPO` with the repository configured as `origin`. The check requires GitHub CLI access and the latest remote `main` commit locally.
+
+```sh
+git fetch origin main
+python3 scripts/preview_cache.py --repo OWNER/REPO
+```
+
+A missing entry returns exit code 1. Add `--warm` to dispatch **one full manual build on main** if needed. Alternatively, choose **Run workflow → main → full**. Wait for **Verify Beeb Preview** to finish and check again. The cache is saved before signing approval. The signing and reviewer rules still apply.
+
+[Cache scope](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache) matters. A cache saved by a manual feature branch build does not seed unrelated PRs targeting main. PRs cannot write caches. The [pinned basic provider](https://github.com/gradle/actions/blob/e8fca55a592a1b6a1217db26eec54c8faaf5aceb/sources/src/cache-service-basic.ts) requires an exact key. Check the Gradle step for the restored or requested key. Recheck the helper’s key calculation when changing providers, runner architecture or build layout.
+
+A hit does not guarantee offline builds. A PR with different Gradle inputs can request a different key, and partial builds may omit dependencies. An HTTP 429 from Maven Central means the dependency host throttled downloads. Avoid repeated retries. If a cold build fails, allow the service to recover before starting a fresh full build. GitHub [cache and artifact allowances](https://docs.github.com/en/billing/concepts/product-billing/github-actions) are separate.
+
 ## Persistent Preview signing
 
 ### Local setup
