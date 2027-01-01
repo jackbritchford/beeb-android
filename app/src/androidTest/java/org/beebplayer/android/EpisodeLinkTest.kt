@@ -28,16 +28,36 @@ class EpisodeLinkTest {
         }
     }
 
-    @Test fun resolvedEpisodeUsesNormalPlayerForResumeAndRestart() {
-        val ins = InstrumentationRegistry.getInstrumentation()
-        val starts = LinkedBlockingQueue<Intent>()
-        val monitor = object : Instrumentation.ActivityMonitor() {
+    private fun capturePlayback(starts: LinkedBlockingQueue<Intent>): Instrumentation.ActivityMonitor {
+        return object : Instrumentation.ActivityMonitor() {
             override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
                 if (intent.component?.className != PlaybackActivity::class.java.name) return null
                 starts.add(intent)
                 return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
             }
         }
+    }
+
+    @Test fun liveGuideLinksLaunchTheRequestedChannel() {
+        val ins = InstrumentationRegistry.getInstrumentation()
+        val starts = LinkedBlockingQueue<Intent>()
+        val monitor = capturePlayback(starts)
+        val intent = view("beeb://live/bbc_one_london").setPackage(ins.targetContext.packageName)
+        assertEquals(MainActivity::class.java.name, intent.resolveActivity(ins.targetContext.packageManager)?.className)
+        ins.addMonitor(monitor)
+        try {
+            ActivityScenario.launch<MainActivity>(intent).use {
+                assertEquals("bbc_one_london", starts.poll(8, TimeUnit.SECONDS)?.getStringExtra("channel"))
+            }
+        } finally {
+            ins.removeMonitor(monitor)
+        }
+    }
+
+    @Test fun resolvedEpisodeUsesNormalPlayerForResumeAndRestart() {
+        val ins = InstrumentationRegistry.getInstrumentation()
+        val starts = LinkedBlockingQueue<Intent>()
+        val monitor = capturePlayback(starts)
         val episode = Programme("m0000001", "Guide fixture", version = "m0000002")
         ins.addMonitor(monitor)
         try {
