@@ -2,6 +2,9 @@
 package org.beebplayer.android
 
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
+import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import android.app.AlertDialog
@@ -60,6 +63,7 @@ class MainActivity : ComponentActivity() {
     private val io = Executors.newFixedThreadPool(3)
     private val main = Handler(Looper.getMainLooper())
     private var generation = 0
+    private var playedEpisodeLink: String? = null
     private var currentTab = "Home"
     private val backStack = mutableListOf<() -> Unit>()
     private val pink = Color.rgb(250, 35, 137)
@@ -100,17 +104,51 @@ class MainActivity : ComponentActivity() {
         val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(8), dp(10), dp(30)); clipChildren = false }
         scroll.addView(body); root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(24) }); setContentView(root)
-        if (!handleLaunch(intent)) home()
+        playedEpisodeLink = savedInstanceState?.getString("playedEpisodeLink")
+        if ((playedEpisodeLink != null && intent.dataString == playedEpisodeLink) || !handleLaunch(intent)) home()
         io.execute { LiveHomeChannels.refreshIfNeeded(this) }
     }
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); handleLaunch(intent) }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("playedEpisodeLink", playedEpisodeLink)
+    }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        playedEpisodeLink = null
+        handleLaunch(intent)
+    }
     private fun handleLaunch(incoming: Intent): Boolean {
         if (incoming.action == Intent.ACTION_APPLICATION_PREFERENCES) { currentTab = "Settings"; settings(); return true }
+        EpisodeLink.parse(incoming)?.let { link ->
+            openLinkedEpisode(link, api::episode)
+            return true
+        }
         val channel = LiveHomeChannels.channelId(incoming) ?: return false
         backStack.clear(); currentTab = "Live"; live()
         if (channel != "all") startActivity(Intent(this, PlaybackActivity::class.java).putExtra("channel", channel).putExtra("title", "BBC Live"))
         return true
     }
+    internal fun openLinkedEpisode(link: EpisodeLink, lookup: (String) -> Programme) {
+        episodePanel?.dismiss()
+        currentTab = "Home"
+        backStack.clear()
+        backStack.add { home() }
+        load("Opening episode", { lookup(link.pid) }) { programme ->
+            val screen = generation
+            lifecycleScope.launch {
+                lifecycle.withResumed {
+                    if (screen == generation && !isFinishing) {
+                        playedEpisodeLink = intent.dataString
+                        backStack.clear()
+                        home()
+                        play(programme, null, link.restart)
+                    }
+                }
+            }
+        }
+    }
+
     override fun onResume() { super.onResume();
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             platformBack = android.window.OnBackInvokedCallback { navigateBack() }
