@@ -73,4 +73,9 @@ class LocalStore(context: Context) {
     }
     fun autoCaptions() = prefs.getBoolean("captionsOnRewind", true)
     fun autoCaptions(value: Boolean) { prefs.edit().putBoolean("captionsOnRewind", value).apply() }
+
+    fun subtitleSize() = prefs.getInt("subtitleSizePercent", 0).takeIf { it in listOf(75, 100, 125, 150, 200) } ?: 0
+    fun subtitleSize(percent: Int) {
+        prefs.edit().putInt("subtitleSizePercent", percent).apply()
+    }
 }

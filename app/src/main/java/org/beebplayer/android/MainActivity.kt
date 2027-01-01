@@ -588,6 +588,23 @@ class MainActivity : ComponentActivity() {
             store.autoCaptions(!store.autoCaptions())
             (content.findFocus() as? TextView)?.text="Captions on 10-second rewind: ${if(store.autoCaptions()) "On" else "Off"}"
         })
+        val sizes = listOf(0, 75, 100, 125, 150, 200)
+        val labels = sizes.map { if (it == 0) "Follow Android" else "$it%" }.toTypedArray()
+        fun sizeLabel() = "Subtitle size · ${labels[sizes.indexOf(store.subtitleSize())]}"
+        lateinit var sizeRow: TextView
+        sizeRow = discoveryText(sizeLabel()) {
+            AlertDialog.Builder(this)
+                .setTitle("Subtitle size")
+                .setSingleChoiceItems(labels, sizes.indexOf(store.subtitleSize())) { dialog, index ->
+                    store.subtitleSize(sizes[index])
+                    sizeRow.text = sizeLabel()
+                    dialog.dismiss()
+                    sizeRow.requestFocus()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+        content.addView(sizeRow)
         content.addView(discoveryText("Android caption appearance settings") { runCatching { startActivity(Intent(android.provider.Settings.ACTION_CAPTIONING_SETTINGS)) }.onFailure { Toast.makeText(this, "Caption settings are unavailable on this device", Toast.LENGTH_LONG).show() } })
         content.addView(label("Independent BBC player · GPL-3.0-or-later", 17f, true))
     }
