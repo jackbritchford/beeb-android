@@ -2,6 +2,7 @@
 package org.beebplayer.android
 
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.ViewCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import android.app.AlertDialog
@@ -67,6 +68,7 @@ class MainActivity : ComponentActivity() {
     private var homeFeed: Home? = null
     private var featureIndex = 0
     private var banner: View? = null
+    private var refreshWatched: (() -> Unit)? = null
     private var returnScreen: () -> Unit = { home() }
     private val rotate = object : Runnable { override fun run() { if (currentTab == "Home" && backStack.isEmpty() && !body.hasFocus()) { featureIndex++; renderHome() }; main.postDelayed(this, 8000) } }
     private val liveRefresh = object : Runnable { override fun run() { if (currentTab == "Live" && backStack.isEmpty()) live(); main.postDelayed(this, 60_000) } }
@@ -112,6 +114,7 @@ class MainActivity : ComponentActivity() {
         return true
     }
     override fun onResume() { super.onResume();
+        refreshWatched?.invoke()
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             platformBack = android.window.OnBackInvokedCallback { navigateBack() }
             onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, platformBack!!)
@@ -144,6 +147,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun reset(title: String): Int {
+        refreshWatched = null
         generation++; searchRevision++; searchTask?.cancel(true); searchInput = null; searchUpdate?.let(main::removeCallbacks); body.removeAllViews(); banner = null
         updateTabs()
         pageHeader = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, dp(8)) }
@@ -159,7 +163,7 @@ class MainActivity : ComponentActivity() {
         io.execute { val result = runCatching(task); main.post { if (generation == id && !isDestroyed) { content.removeView(spinner); result.fold(done) { error -> content.addView(label(error.message ?: "Unable to load", 19f, true)); content.addView(button("Retry") { load(title, task, done) }) } } } }
     }
     private fun image(url: String, height: Int) = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF24212A.toInt()); layoutParams = LinearLayout.LayoutParams(-1, dp(height)); contentDescription = null; if (url.isNotEmpty()) Images.load(api, url, this) }
-    private fun card(p: Programme, action: () -> Unit): View = LinearLayout(this).apply {
+    private fun card(p: Programme, action: () -> Unit): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(4), dp(4), dp(4))
         isFocusable = true; isFocusableInTouchMode = true; contentDescription = p.title + " " + p.subtitle
         val art = image(p.image, 140).apply {
@@ -184,15 +188,46 @@ class MainActivity : ComponentActivity() {
         programmes.forEach { p -> line.addView(card(p) { onSelect(p) }, LinearLayout.LayoutParams(dp(250), -2).apply { marginEnd = dp(16) }) }
         content.addView(HorizontalScrollView(this).apply { clipToPadding = false; addView(line) })
     }
-    private fun grid(items: List<Programme>, onSelect: (Programme) -> Unit) {
+    private fun grid(items: List<Programme>, onSelect: (Programme) -> Unit) = grid(items, ::card, onSelect)
+
+    private fun grid(items: List<Programme>, makeCard: (Programme, () -> Unit) -> View, onSelect: (Programme) -> Unit) {
         val available = resources.displayMetrics.widthPixels / resources.displayMetrics.density - 116
         val columns = maxOf(2, (available / 265).toInt())
         items.chunked(columns).forEach { group ->
             val line = LinearLayout(this)
-            group.forEach { p -> line.addView(card(p) { onSelect(p) }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(10), dp(12)) }) }
+            group.forEach { p -> line.addView(makeCard(p) { onSelect(p) }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(10), dp(12)) }) }
             repeat(columns - group.size) { line.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }; content.addView(line)
         }
     }
+    internal fun episodeGrid(items: List<Programme>, onSelect: (Programme) -> Unit) {
+        val marks = mutableMapOf<String, EpisodeWatchedMark>()
+        fun episodeCard(p: Programme, action: () -> Unit): View = card(p, action).apply {
+            val mark = label("Watched", 14f, true)
+            addView(mark)
+            marks[p.id] = EpisodeWatchedMark(this, mark)
+            setOnLongClickListener {
+                val watched = p.id !in store.watchedEpisodes()
+                val actionLabel = if (watched) "Mark as watched" else "Mark as unwatched"
+                AlertDialog.Builder(context)
+                    .setTitle(p.subtitle.ifBlank { p.title })
+                    .setMessage("This changes the watched mark on this TV and keeps your playback position.")
+                    .setPositiveButton(actionLabel) { _, _ ->
+                        store.setWatched(p.id, watched)
+                        refreshWatched?.invoke()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+                true
+            }
+        }
+        grid(items, ::episodeCard, onSelect)
+        refreshWatched = {
+            val watched = store.watchedEpisodes()
+            for ((id, mark) in marks) mark.update(id in watched)
+        }
+        refreshWatched?.invoke()
+    }
+
     private fun home() { returnScreen = { home() }; if (homeFeed != null) renderHome() else load("Home", { api.home() }) { homeFeed = it; renderHome() } }
     private fun renderHome() {
         val feed = homeFeed ?: return; reset("Home")
@@ -409,13 +444,14 @@ class MainActivity : ComponentActivity() {
             }
             pageHeader.addView(bookmark, LinearLayout.LayoutParams(dp(48), dp(48)))
             if (episodes.isEmpty()) content.addView(label("No episodes available.", 20f))
+            else content.addView(label("Hold OK on an episode to mark it watched or unwatched", 16f, true))
             val episodeHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             val groups = episodes.groupBy { it.series }
             fun showSeries(items: List<Programme>, page: Int = 1) {
                 episodeHost.removeAllViews()
                 val previous = content; content = episodeHost
                 if (items.size > 30) { val bar = LinearLayout(this); if (page > 1) bar.addView(button("‹ Previous episodes") { showSeries(items, page - 1) }); if (page * 30 < items.size) bar.addView(button("More episodes ›") { showSeries(items, page + 1) }); content.addView(bar) }
-                grid(items.drop((page - 1) * 30).take(30)) { p ->
+                episodeGrid(items.drop((page - 1) * 30).take(30)) { p ->
                     val index = episodes.indexOfFirst { it.id == p.id }; val candidate = episodes.getOrNull(index + 1)
                     val next = candidate?.takeIf { p.position > 0 && it.position > 0 || p.date.isNotEmpty() && it.date.isNotEmpty() }
                     episode(p, next)
@@ -589,6 +625,12 @@ class MainActivity : ComponentActivity() {
             (content.findFocus() as? TextView)?.text="Captions on 10-second rewind: ${if(store.autoCaptions()) "On" else "Off"}"
         })
         content.addView(discoveryText("Android caption appearance settings") { runCatching { startActivity(Intent(android.provider.Settings.ACTION_CAPTIONING_SETTINGS)) }.onFailure { Toast.makeText(this, "Caption settings are unavailable on this device", Toast.LENGTH_LONG).show() } })
+        content.addView(label("Viewing history", 22f))
+        content.addView(discoveryText("Clear watched episode marks") {
+            AlertDialog.Builder(this).setMessage("Clear all watched episode marks on this TV? Your resume positions will be kept.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Clear") { _, _ -> store.clearWatchedEpisodes() }.show()
+        })
         content.addView(label("Independent BBC player · GPL-3.0-or-later", 17f, true))
     }
 }
@@ -602,5 +644,23 @@ private object Images {
             val bitmap = runCatching { api.http.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r -> if (!r.isSuccessful) null else r.body?.byteStream()?.use(BitmapFactory::decodeStream) } }.getOrNull()
             if (bitmap != null) { memory.put(url, bitmap); target.post { if (target.tag == url) target.setImageBitmap(bitmap) } }
         }
+    }
+}
+
+internal class EpisodeWatchedMark(private val card: View, private val label: TextView) {
+    private val baseState = ViewCompat.getStateDescription(card)
+
+    fun update(watched: Boolean) {
+        label.visibility = if (watched) View.VISIBLE else View.GONE
+        val description = when {
+            !watched -> baseState
+            baseState.isNullOrBlank() -> label.text
+            else -> "$baseState, ${label.text}"
+        }
+        ViewCompat.setStateDescription(card, description)
+        ViewCompat.replaceAccessibilityAction(card,
+            androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,
+            if (watched) "Mark as unwatched" else "Mark as watched"
+        ) { view, _ -> view.performLongClick() }
     }
 }

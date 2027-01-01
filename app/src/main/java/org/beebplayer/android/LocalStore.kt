@@ -23,6 +23,19 @@ class LocalStore(context: Context) {
     fun history(): List<Progress> = runCatching {
         JSONArray(prefs.getString("history", "[]")).objects().map { j -> Progress(Programme.restore(j.getJSONObject("episode")), j.optJSONObject("next")?.let(Programme::restore), j.optLong("position"), j.optLong("duration"), j.optBoolean("completed"), j.optLong("updated")) }.sortedByDescending { it.updated }
     }.getOrDefault(emptyList())
+    fun watchedEpisodes(): Set<String> = prefs.getStringSet("watchedEpisodes", null)
+        ?: history().filter { it.completed }.map { it.episode.id }.toSet()
+
+    fun setWatched(episodeId: String, watched: Boolean) = synchronized(historyLock) {
+        val current = watchedEpisodes()
+        val updated = if (watched) current + episodeId else current - episodeId
+        prefs.edit().putStringSet("watchedEpisodes", updated).apply()
+    }
+
+    fun clearWatchedEpisodes() = synchronized(historyLock) {
+        prefs.edit().putStringSet("watchedEpisodes", emptySet()).apply()
+    }
+
     private companion object {
         val historyLock = Any()
         const val EARLIER_EPISODES = "earlierEpisodePositions"
@@ -40,9 +53,15 @@ class LocalStore(context: Context) {
             ?.optLong("position")?.coerceAtLeast(0L) ?: 0L
     }
 
-    private fun writeHistory(records: List<Progress>, earlier: List<JSONObject>? = null) {
+    private fun writeHistory(records: List<Progress>, earlier: List<JSONObject>? = null, justFinished: String? = null) {
         val edit = prefs.edit().putString("history", JSONArray(records.map { it.json() }).toString())
         if (earlier != null) edit.putString(EARLIER_EPISODES, JSONArray(earlier.take(MAX_EARLIER_EPISODES)).toString())
+        // Seed older installs before a newer episode replaces their last completed episode.
+        val saved = prefs.getStringSet("watchedEpisodes", null)
+        if (saved == null || justFinished != null && justFinished !in saved) {
+            val watched = saved ?: watchedEpisodes()
+            edit.putStringSet("watchedEpisodes", if (justFinished == null) watched else watched + justFinished)
+        }
         edit.apply()
     }
 
@@ -64,7 +83,7 @@ class LocalStore(context: Context) {
                     addAll(earlierEpisodes().filter { it.text("id") != p.id && it.text("showId") in shows })
                 }
             } else null
-            writeHistory(records, earlier)
+            writeHistory(records, earlier, p.id.takeIf { current.completed })
         }
     }
 
