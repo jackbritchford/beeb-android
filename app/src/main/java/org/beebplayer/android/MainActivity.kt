@@ -2,6 +2,7 @@
 package org.beebplayer.android
 
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.doOnLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import android.app.AlertDialog
@@ -279,22 +280,66 @@ class MainActivity : ComponentActivity() {
             }; repeat(3-group.size) { row.addView(View(this),LinearLayout.LayoutParams(0,1,1f)) }; categoriesHost.addView(row) }
         },{ categoriesHost.addView(label("Categories unavailable. A–Z and 4K UHD are still available.",16f,true)) }) } }
     }
-    private fun uhdCatalogue() {
-        if(backStack.isEmpty()) backStack.add { browse() }
-        returnScreen={ uhdCatalogue() }; reset("4K UHD")
-        val items=catalogue.allUhd()
-        content.addView(label("${items.size} programmes",16f,true))
-        var shown=0
-        lateinit var more: TextView
-        fun append() {
-            if(::content.isInitialized) content.removeView(more)
-            val next=items.drop(shown).take(30); shown+=next.size; grid(next,::openShow)
-            more.text="Show more programmes  ›"; if(shown<items.size) content.addView(more)
+    private data class UhdPosition(val shown: Int = 30, val index: Int = -1, val programmeId: String? = null, val scrollY: Int = 0)
+
+    private fun uhdCatalogue() = uhdCatalogue(UhdPosition())
+
+    private fun uhdCatalogue(position: UhdPosition) {
+        if (backStack.isEmpty()) backStack.add { browse() }
+        returnScreen = { uhdCatalogue(position) }
+        load("4K UHD", { catalogue.allUhd() }) { items -> showUhdCatalogue(items, position) }
+    }
+
+    private fun showUhdCatalogue(items: List<Programme>, position: UhdPosition) {
+        content.addView(label("${items.size} programmes", 16f, true))
+        val scroll = body.parent as ScrollView
+        var shown = 0
+        fun remember(show: Programme? = null): UhdPosition {
+            val index = if (show != null) items.indexOf(show) else content.getFocusables(View.FOCUS_FORWARD).indexOf(currentFocus)
+            val id = if (index in 0 until shown) items[index].id else null
+            return UhdPosition(shown, index, id, scroll.scrollY)
         }
-        more=discoveryText("Show more programmes  ›") { append() }; append()
-        val status=label("",15f,true);content.addView(status)
-        content.addView(discoveryText("Refresh catalogue") { refreshCatalogue(status,true) { if(currentTab=="Browse") uhdCatalogue() } })
-        refreshCatalogue(status,false) { if(currentTab=="Browse") uhdCatalogue() }
+        lateinit var more: TextView
+        val status = label("", 15f, true)
+        fun reload() { if (currentTab == "Browse") uhdCatalogue(remember()) }
+        val refresh = discoveryText("Refresh catalogue") { refreshCatalogue(status, true, done = ::reload) }
+        fun append() {
+            val moveFocus = more.hasFocus()
+            content.removeView(more)
+            content.removeView(status)
+            content.removeView(refresh)
+            val firstNewRow = content.childCount
+            val end = minOf(shown + 30, items.size)
+            grid(items.subList(shown, end)) { show ->
+                val selection = remember(show)
+                returnScreen = {
+                    reset("4K UHD")
+                    showUhdCatalogue(items, selection)
+                }
+                openShow(show)
+            }
+            shown = end
+            if (shown < items.size) content.addView(more)
+            content.addView(status)
+            content.addView(refresh)
+            if (moveFocus) focusFirstCard(content, firstNewRow)
+        }
+        more = discoveryText("Show more programmes  ›") { append() }
+        val newIndex = position.programmeId?.let { id -> items.indexOfFirst { it.id == id } } ?: -1
+        val target = maxOf(position.shown, newIndex + 1).coerceAtMost(items.size)
+        do { append() } while (shown < target)
+        if (position.index >= 0) {
+            val screen = generation
+            content.doOnLayout { layout ->
+                if (generation == screen) {
+                    val focusables = layout.getFocusables(View.FOCUS_FORWARD)
+                    val index = if (newIndex >= 0) newIndex else minOf(position.index, focusables.lastIndex)
+                    focusables.getOrNull(index)?.requestFocus()
+                    if (newIndex < 0 || newIndex == position.index) scroll.scrollTo(0, position.scrollY)
+                }
+            }
+        }
+        refreshCatalogue(status, false, done = ::reload)
     }
     private fun refreshCatalogue(status: TextView, force: Boolean, done: () -> Unit) {
         if(refreshingCatalogue || !force && !catalogue.needsRefresh()) return
@@ -303,6 +348,9 @@ class MainActivity : ComponentActivity() {
             refreshingCatalogue=false
             if(!isDestroyed && status.isAttachedToWindow) result.fold({ status.text="Catalogue updated";done() },{ status.text="Using the saved catalogue. Refresh is unavailable right now." })
         } }
+    }
+    private fun focusFirstCard(rows: LinearLayout, firstRow: Int) {
+        rows.getChildAt(firstRow)?.getFocusables(View.FOCUS_FORWARD)?.firstOrNull()?.requestFocus()
     }
     private fun search() {
         currentTab="Search"; returnScreen={ search() }; reset("Search")
@@ -345,10 +393,14 @@ class MainActivity : ComponentActivity() {
                     results.addView(label(if(query.isBlank()) "Find programmes by title or description" else "${matches.size} ${if(matches.size==1) "result" else "results"} for “$query”",18f,true))
                     var shown=0;lateinit var more: TextView
                     fun append() {
-                        results.removeView(more); val next=matches.drop(shown).take(if(shown==0)9 else 30);shown+=next.size
+                        val continueBrowsing = more.hasFocus()
+                        results.removeView(more)
+                        val firstNewRow = results.childCount
+                        val next=matches.drop(shown).take(if(shown==0)9 else 30);shown+=next.size
                         val previous=content;content=results
                         try { grid(next,::openShow) } finally { content=previous }
                         if(shown<matches.size)results.addView(more)
+                        if (continueBrowsing) focusFirstCard(results, firstNewRow)
                     }
                     more=discoveryText("More results  ›") { append() };append()
                     if(moveFocus) (0 until results.childCount).map {results.getChildAt(it)}.filterIsInstance<LinearLayout>().firstOrNull()?.getChildAt(0)?.requestFocus()
