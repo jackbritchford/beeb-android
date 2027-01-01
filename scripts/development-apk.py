@@ -49,12 +49,32 @@ def inspect_apk(apk, tools):
     }
 
 
+def received_apk(directory, sha, event, verification):
+    files = list(directory.rglob("*.apk"))
+    if len(files) != 1 or files[0].is_symlink():
+        raise ValueError("Expected a single signed Preview APK")
+    apk = files[0]
+    metadata = json.loads(apk.with_name("metadata.json").read_text())
+    digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+    if (metadata["signing"] != "persistent" or metadata["commit"] != sha
+            or metadata["verification"] != verification or metadata["apk"] != apk.name
+            or metadata["apkSha256"] != digest
+            or apk.with_suffix(".apk.sha256").read_text() != f"{digest}  {apk.name}\n"):
+        raise ValueError("Signed Preview does not match this build or its checksum")
+    pr = event.get("pull_request")
+    if pr and (metadata["pullRequest"] != pr["number"] or metadata["headCommit"] != pr["head"]["sha"]
+               or metadata["testedMergeCommit"] != sha):
+        raise ValueError("Signed Preview does not match this PR")
+    return apk, metadata["certificateSha256"]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--prepare", action="store_true")
     mode.add_argument("--verify-input", action="store_true")
     mode.add_argument("--persistent", action="store_true")
+    mode.add_argument("--received", action="store_true")
     args = parser.parse_args()
     env = os.environ
     temp = Path(env["RUNNER_TEMP"])
@@ -68,17 +88,24 @@ def main():
         return
     if args.persistent:
         apk = temp / "preview.apk"
+        expected_cert = env["EXPECTED_CERT"]
+    if args.received:
+        apk, expected_cert = received_apk(temp / "signed", env["GITHUB_SHA"],
+                                         json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text()),
+                                         env["VERIFICATION"])
     metadata = inspect_apk(apk, tools)
     if args.prepare:
         digest = hashlib.sha256(apk.read_bytes()).hexdigest()
         shutil.copyfile(apk, temp / "beeb-input.bin")
         with open(env["GITHUB_OUTPUT"], "a") as output:
             print(f"digest={digest}", file=output)
-        with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
-            print("### Preview awaiting signing approval", file=summary)
-            print(f"\nCommit `{env['GITHUB_SHA']}`\n\nInput SHA-256 `{digest}`", file=summary)
+        if env["GITHUB_EVENT_NAME"] == "workflow_dispatch" and env["GITHUB_REF"] == "refs/heads/main":
+            with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
+                print("### Main Preview awaiting signing approval", file=summary)
+                print(f"\nCommit `{env['GITHUB_SHA']}`\n\nInput SHA-256 `{digest}`", file=summary)
         return
-    if args.persistent and metadata["certificateSha256"] != env["EXPECTED_CERT"]:
+    persistent = args.persistent or args.received
+    if persistent and metadata["certificateSha256"] != expected_cert:
         raise ValueError("Unexpected development signing certificate")
     pr = env["GITHUB_EVENT_NAME"] == "pull_request"
     event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
@@ -124,10 +151,10 @@ def main():
         apk=download.name,
         sizeBytes=download.stat().st_size,
         apkSha256=checksum,
-        signing="persistent" if args.persistent else "ephemeral",
+        signing="persistent" if persistent else "ephemeral",
         updateCompatibility=(
             "Updates Preview with this signing certificate and no versionCode downgrade."
-            if args.persistent else
+            if persistent else
             "Requires the same signing certificate and no versionCode downgrade. "
             "Expect a fresh install on a separate test device or emulator."
         ),
