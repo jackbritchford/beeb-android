@@ -487,7 +487,52 @@ class MainActivity : ComponentActivity() {
         playButton.requestFocus()
     }
     private fun play(p: Programme, next: Programme?, restart: Boolean) { startActivity(Intent(this, PlaybackActivity::class.java).putExtra("episode", p.json().toString()).putExtra("next", next?.json()?.toString()).putExtra("restart", restart)) }
-    private fun saved() { returnScreen = { saved() }; reset("Saved programmes"); val items = store.saved(); if (items.isEmpty()) content.addView(label("Save a programme from its episode page.", 20f, true)); grid(items, ::openShow) }
+    private fun saved(selected: Int? = null, offset: Int = 0, removing: Boolean = false) {
+        val screen = reset(if (removing) "Choose a programme to remove" else "Saved programmes")
+        val items = store.saved()
+        if (items.isEmpty()) {
+            content.addView(label("Save a programme from its episode page.", 20f, true))
+            tabViews["Saved"]?.requestFocus()
+            return
+        }
+        val scroll = body.parent as ScrollView
+        if (removing) {
+            pageHeader.addView(button("Cancel") { navigateBack() })
+        } else {
+            pageHeader.addView(button("Remove…") {
+                backStack.add { saved() }
+                saved(selected = 0, removing = true)
+            })
+        }
+        grid(items) { show ->
+            val index = items.indexOf(show)
+            val position = scroll.scrollY
+            if (removing) {
+                AlertDialog.Builder(this)
+                    .setMessage("Remove ${show.title} from Saved?")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Remove") { _, _ ->
+                        if (generation == screen) {
+                            store.removeSaved(show.id)
+                            backStack.removeAt(backStack.lastIndex)
+                            saved(index, position)
+                        }
+                    }.show()
+            } else {
+                returnScreen = { saved(index, position) }
+                openShow(show)
+            }
+        }
+        if (selected != null) {
+            val target = content.getFocusables(View.FOCUS_FORWARD).getOrNull(selected.coerceAtMost(items.lastIndex))
+            content.post {
+                if (screen == generation) {
+                    target?.requestFocus()
+                    scroll.scrollTo(0, offset)
+                }
+            }
+        }
+    }
     private fun live() { returnScreen = { live() }; load("Live", { api.channels() }) { channels -> grid(channels.map { Programme(it.id, it.title, it.name, image = it.image) }) { p -> startActivity(Intent(this, PlaybackActivity::class.java).putExtra("channel", p.id).putExtra("title", p.title + " · " + p.subtitle)) } } }
     private fun saveBackupToDownloads(bytes: ByteArray) {
         if (android.os.Build.VERSION.SDK_INT < 29) {

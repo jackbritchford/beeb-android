@@ -15,7 +15,11 @@ class LocalStore(context: Context) {
     fun isSaved(p: Programme) = saved().any { it.id == p.id }
     fun toggle(p: Programme) {
         val all = saved().toMutableList(); if (!all.removeAll { it.id == p.id }) all.add(0, p)
-        prefs.edit().putString("saved", JSONArray(all.map { it.json() }).toString()).apply()
+        writeSaved(all)
+    }
+    fun removeSaved(id: String) = writeSaved(saved().filterNot { it.id == id })
+    private fun writeSaved(items: List<Programme>) {
+        prefs.edit().putString("saved", JSONArray(items.map { it.json() }).toString()).apply()
     }
     fun history(): List<Progress> = runCatching {
         JSONArray(prefs.getString("history", "[]")).objects().map { j -> Progress(Programme.restore(j.getJSONObject("episode")), j.optJSONObject("next")?.let(Programme::restore), j.optLong("position"), j.optLong("duration"), j.optBoolean("completed"), j.optLong("updated")) }.sortedByDescending { it.updated }
