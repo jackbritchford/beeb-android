@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 
@@ -12,10 +13,10 @@ def require(condition):
         raise ValueError("Preview signing policy rejected this build")
 
 
-def authorize(repo, run, pr, allowed, merge):
+def authorize(repo, run, pr, allowed, merge, build_result):
     require(isinstance(allowed, list) and all(
         isinstance(i, str) and re.fullmatch("[1-9][0-9]*", i) for i in allowed))
-    require(run["conclusion"] == "success" and run["run_attempt"] == 1)
+    require(build_result == "success" and run["run_attempt"] == 1)
     require(run["path"] == ".github/workflows/development-ci.yml")
     require(repo["id"] == run["head_repository"]["id"])
     require(re.fullmatch("[0-9a-f]{40}", merge))
@@ -45,6 +46,18 @@ def main():
     def api(path):
         return subprocess.check_output(["gh", "api", "-H", "Accept: application/vnd.github.raw+json", root + path])
 
+    # The source run waits for its signed download after its build job succeeds.
+    run_id = int(run["id"])
+    for _ in range(108):
+        jobs = json.loads(api(f"/actions/runs/{run_id}/attempts/1/jobs"))["jobs"]
+        build = [job for job in jobs if job["name"] == "Verify Beeb Preview"]
+        if len(build) == 1 and build[0]["status"] == "completed":
+            require(build[0]["conclusion"] == "success")
+            break
+        require(json.loads(api(f"/actions/runs/{run_id}"))["status"] != "completed")
+        time.sleep(20)
+    else:
+        raise ValueError("Timed out waiting for Preview verification")
     number = 0
     pr = None
     if run["event"] == "pull_request":
@@ -60,7 +73,7 @@ def main():
     require(match and not artifact["expired"])
     merge, digest, verification = match.groups()
     require(pr is None or verification == "full")
-    authorize(repo, run, pr, json.loads(env["ALLOWED"]), merge)
+    authorize(repo, run, pr, json.loads(env["ALLOWED"]), merge, build[0]["conclusion"])
     workflow = ".github/workflows/development-ci.yml"
     require(api(f"/contents/{workflow}?ref={merge}") == Path(workflow).read_bytes())
     with open(env["GITHUB_OUTPUT"], "a") as output:

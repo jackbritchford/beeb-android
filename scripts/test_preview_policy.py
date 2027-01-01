@@ -21,7 +21,7 @@ class PreviewPolicyTest(unittest.TestCase):
                        base=dict(repo=self.repo, ref="main"))
 
     def check_policy(self, allowed=("42",)):
-        policy.authorize(self.repo, self.run, self.pr, list(allowed), "a"*40)
+        policy.authorize(self.repo, self.run, self.pr, list(allowed), "a"*40, self.run["conclusion"])
 
     def test_trusted(self):
         self.check_policy()
@@ -50,11 +50,11 @@ class PreviewPolicyTest(unittest.TestCase):
 
     def test_manual_feature_preview_requires_matching_commit_and_allowed_actor(self):
         self.run["event"] = "workflow_dispatch"
-        policy.authorize(self.repo, self.run, None, ["42"], "b"*40)
+        policy.authorize(self.repo, self.run, None, ["42"], "b"*40, self.run["conclusion"])
         with self.assertRaises(ValueError):
-            policy.authorize(self.repo, self.run, None, ["42"], "c"*40)
+            policy.authorize(self.repo, self.run, None, ["42"], "c"*40, self.run["conclusion"])
         with self.assertRaises(ValueError):
-            policy.authorize(self.repo, self.run, None, ["43"], "b"*40)
+            policy.authorize(self.repo, self.run, None, ["43"], "b"*40, self.run["conclusion"])
         self.run["head_branch"] = "main"
         with self.assertRaises(ValueError):
-            policy.authorize(self.repo, self.run, None, ["42"], "b"*40)
+            policy.authorize(self.repo, self.run, None, ["42"], "b"*40, self.run["conclusion"])

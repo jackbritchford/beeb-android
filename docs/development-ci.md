@@ -90,7 +90,7 @@ After merging, configure both environments before enabling persistent signing. R
 
 Treat everyone who can update main as a signing administrator. Protect main against unreviewed workflow changes. The separate workflow runs on the default branch and compares the tested merge workflow to its trusted copy. The first run of a successful same-repository PR into main must have an allowed author and actor, one associated open PR and matching current head and merge commits. A changed CI workflow needs a reviewed merge before it can be used for automatic signing. A PR can change the app being signed. Only allow accounts trusted to distribute Preview updates.
 
-Get the persistent APK from the **Beeb — Sign verified Preview** run. A missing association, stale merge, changed workflow or failed validation blocks the signature. Trigger a fresh PR event after correcting the cause.
+Download the persistent APK bundle from the original build’s **Artifacts** list or its **Download signed Preview APK** job summary. The signer starts alongside verification, waits for the successful build job, then signs on its isolated runner. The original build copies the signed bundle back and checks its checksum. A missing association, stale merge, changed workflow or failed validation blocks the signature. Trigger a fresh PR event after correcting the cause.
 
 ### Approving a signing request
 

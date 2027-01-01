@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 name: Beeb — Sign verified Preview
+run-name: Sign Preview build ${{ github.event.workflow_run.id }}
 on:
   workflow_run:
     workflows: ["Beeb — Development CI"]
-    types: [completed]
+    types: [in_progress]
 
 permissions: {}
 
@@ -13,11 +14,12 @@ jobs:
       github.run_attempt == '1' && github.ref == 'refs/heads/main' &&
       (github.event.workflow_run.event == 'pull_request' ||
        (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch != 'main')) &&
-      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      contains(fromJSON(vars.BEEB_ALLOWED_ACTOR_IDS || '[]'), format('{0}', github.event.workflow_run.actor.id)) &&
       github.event.workflow_run.head_repository.id == github.event.repository.id &&
       vars.BEEB_PERSISTENT_DEBUG_SIGNING == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 40
     permissions:
       contents: read
       actions: read
@@ -65,7 +67,7 @@ jobs:
       - name: Verify pinned signer and load reviewed helper
         env:
           GH_TOKEN: ${{ github.token }}
-          TRUSTED: ${{ vars.BEEB_DOWNLOAD_SIGNING_REVISION || vars.BEEB_SIGNING_REVISION }}
+          TRUSTED: ${{ vars.BEEB_SIGNING_REVISION }}
         run: |
           [[ "$TRUSTED" =~ ^[0-9a-f]{40}$ && "$EXPECTED_CERT" =~ ^[0-9a-f]{64}$ ]]
           api="repos/$GITHUB_REPOSITORY/contents"
@@ -130,21 +132,3 @@ jobs:
         env:
           DOWNLOAD: ${{ steps.upload.outputs.artifact-url }}
         run: printf '\n[Download signed APK, checksum and metadata](%s)\n' "$DOWNLOAD" >> "$GITHUB_STEP_SUMMARY"
-
-  download:
-    name: Publish APK link on source commit
-    needs: sign
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    permissions:
-      statuses: write
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE: ${{ github.event.workflow_run.head_sha }}
-          DOWNLOAD: ${{ needs.sign.outputs.download }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$SOURCE" \
-            -f state=success -f context='Download signed Preview APK' \
-            -f description='Download APK, checksum and metadata' -f target_url="$DOWNLOAD" >/dev/null
-          printf '[Download signed Preview APK](%s)\n' "$DOWNLOAD" >> "$GITHUB_STEP_SUMMARY"
