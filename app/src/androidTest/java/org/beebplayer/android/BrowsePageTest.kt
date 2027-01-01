@@ -2,14 +2,21 @@
 package org.beebplayer.android
 
 import android.content.Intent
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.HorizontalScrollView
 import android.widget.Button
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -25,6 +32,67 @@ class BrowsePageTest {
     } else listOf(this)
 
     private fun MainActivity.views() = window.decorView.descendants()
+
+    @Test fun backRestoresLetterAndCategoryWithoutRefetchingTheDirectory() {
+        val reads = AtomicInteger()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val path = chain.request().url.encodedPath
+            val result = when (path) {
+                "/ibl/v1/categories" -> {
+                    reads.incrementAndGet()
+                    """{"categories":[{"kind":"genre","id":"science","title":"Science"}]}"""
+                }
+                "/ibl/v1/atoz/z/programmes", "/ibl/v1/categories/science/programmes" -> {
+                    val key = if (path.contains("/atoz/")) "atoz_programmes" else "category_programmes"
+                    """{"$key":{"elements":[],"count":0,"per_page":30,"page":1}}"""
+                }
+                else -> "{}"
+            }
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("Fixture").body(result.toResponseBody()).build()
+        }.build()
+        val intent = Intent(ins.targetContext, screen).setAction(Intent.ACTION_APPLICATION_PREFERENCES)
+        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            scenario.onActivity {
+                val api = screen.getDeclaredField("api").apply { isAccessible = true }.get(it)
+                BbcApi::class.java.getDeclaredField("http").apply { isAccessible = true }.set(api, client)
+                val tabs = screen.getDeclaredField("tabViews").apply { isAccessible = true }.get(it) as Map<*, *>
+                (tabs["Browse"] as View).performClick()
+            }
+            fun awaitView(description: String, done: (MainActivity) -> Boolean) {
+                val deadline = SystemClock.uptimeMillis() + 6000
+                do {
+                    var ready = false
+                    scenario.onActivity { ready = done(it) }
+                    if (ready) return
+                    SystemClock.sleep(40)
+                } while (SystemClock.uptimeMillis() < deadline)
+                fail(description)
+            }
+            for (title in listOf("Z", "Science")) {
+                awaitView("Browse did not load") { activity ->
+                    val tiles = activity.views().filterIsInstance<TextView>()
+                    tiles.any { it.text == "Science" && it.isLaidOut } &&
+                        tiles.single { it.text == title }.requestFocus()
+                }
+                var oldOffset = 0
+                awaitView("The letter rail did not scroll to Z") {
+                    oldOffset = it.views().filterIsInstance<HorizontalScrollView>().single().scrollX
+                    title != "Z" || oldOffset > 0
+                }
+                ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+                awaitView("Selected page failed to load") { activity ->
+                    activity.views().filterIsInstance<TextView>().any { it.text.contains("No programmes") }
+                }
+                ins.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                awaitView("Back lost the selected Browse choice $title") { activity ->
+                    (activity.currentFocus as? TextView)?.text == title &&
+                        activity.views().filterIsInstance<HorizontalScrollView>().single().scrollX == oldOffset
+                }
+            }
+            assertEquals(1, reads.get())
+        }
+    }
 
     @Test fun remoteReturnsToSameCardAndScrollPositionOnDeepPage() {
         val context = ins.targetContext
