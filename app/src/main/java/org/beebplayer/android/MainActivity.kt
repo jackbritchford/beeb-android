@@ -259,6 +259,8 @@ class MainActivity : ComponentActivity() {
         }
         setOnClickListener { action() }
     }
+    private val childrensCategories = mapOf("cbeebies" to "CBeebies", "cbbc" to "CBBC")
+
     private fun browse() {
         returnScreen = { browse() }; reset("Browse")
         content.addView(label("Discover",22f))
@@ -266,6 +268,13 @@ class MainActivity : ComponentActivity() {
         content.addView(label("Categories",22f))
         val categoriesHost=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         content.addView(categoriesHost)
+        content.addView(label("Children’s programmes", 22f))
+        val children = LinearLayout(this)
+        for ((key, title) in childrensCategories) {
+            children.addView(discoveryText(title) { page(key, true, 1) },
+                LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginEnd = dp(14) })
+        }
+        content.addView(children)
         content.addView(label("A–Z",22f).apply { setPadding(0,dp(22),0,dp(10)) })
         val line=LinearLayout(this)
         (listOf("0-9")+('a'..'z').map(Char::toString)).forEach { letter ->
@@ -372,7 +381,7 @@ class MainActivity : ComponentActivity() {
     private fun page(key: String, category: Boolean, number: Int) {
         if (backStack.isEmpty()) backStack.add { browse() }
         returnScreen = { page(key, category, number) }
-        load(key.replaceFirstChar(Char::uppercase), { api.page(key, category, number) }) { result ->
+        load(childrensCategories[key] ?: key.replaceFirstChar(Char::uppercase), { api.page(key, category, number) }) { result ->
             val bar = LinearLayout(this); if (number > 1) bar.addView(button("‹ Previous") { page(key, category, number - 1) }); bar.addView(label("  Page $number / ${result.totalPages}  ", 18f)); if (number < result.totalPages) bar.addView(button("Next ›") { page(key, category, number + 1) }); content.addView(bar)
             grid(result.shows, ::openShow)
         }
