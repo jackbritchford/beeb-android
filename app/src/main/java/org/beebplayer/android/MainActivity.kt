@@ -106,7 +106,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); handleLaunch(intent) }
     private fun handleLaunch(incoming: Intent): Boolean {
         if (incoming.action == Intent.ACTION_APPLICATION_PREFERENCES) { currentTab = "Settings"; settings(); return true }
-        val channel = LiveHomeChannels.channelId(incoming) ?: return false
+        val channel = store.bbcOneRegion().resolveLink(LiveHomeChannels.channelId(incoming) ?: return false)
         backStack.clear(); currentTab = "Live"; live()
         if (channel != "all") startActivity(Intent(this, PlaybackActivity::class.java).putExtra("channel", channel).putExtra("title", "BBC Live"))
         return true
@@ -552,6 +552,25 @@ class MainActivity : ComponentActivity() {
             } }
         }
     }
+    private fun regionSetting(): TextView {
+        fun description() = "BBC One region · ${store.bbcOneRegion().label}"
+        lateinit var row: TextView
+        row = discoveryText(description()) {
+            val choices = BbcOneRegion.entries
+            AlertDialog.Builder(this)
+                .setTitle("BBC One region")
+                .setSingleChoiceItems(choices.map { it.label }.toTypedArray(), store.bbcOneRegion().ordinal) { dialog, index ->
+                    store.bbcOneRegion(choices[index])
+                    row.text = description()
+                    dialog.dismiss()
+                    row.requestFocus()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+        return row
+    }
+
     private fun settings() {
         returnScreen = { settings() }
         reset("Settings")
@@ -575,6 +594,9 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, "Live-channel cards published. Visibility and placement depend on your TV launcher.", Toast.LENGTH_LONG).show()
             }, { Toast.makeText(this, "The launcher could not accept the live-channel row.", Toast.LENGTH_LONG).show() }) } }
         })
+        content.addView(label("Live TV", 22f))
+        content.addView(regionSetting())
+        content.addView(label("Changes BBC One in Live and on TV home. Home card details update on the next refresh.", 18f, true))
         content.addView(label("Subtitles", 22f))
         content.addView(discoveryText("Captions on 10-second rewind: ${if (store.autoCaptions()) "On" else "Off"}") {
             store.autoCaptions(!store.autoCaptions())

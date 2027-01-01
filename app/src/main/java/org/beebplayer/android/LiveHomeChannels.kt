@@ -59,7 +59,7 @@ object LiveHomeChannels {
                 put(PreviewPrograms.COLUMN_TITLE, channel.name)
                 put(PreviewPrograms.COLUMN_SHORT_DESCRIPTION, channel.title)
                 put(PreviewPrograms.COLUMN_WEIGHT, channels.size - index)
-                put(PreviewPrograms.COLUMN_INTENT_URI, link(context, channel.id).toUri(Intent.URI_INTENT_SCHEME))
+                put(PreviewPrograms.COLUMN_INTENT_URI, link(context, BbcOneRegion.launcherRoute(channel.id)).toUri(Intent.URI_INTENT_SCHEME))
                 put(PreviewPrograms.COLUMN_POSTER_ART_ASPECT_RATIO, PreviewPrograms.ASPECT_RATIO_16_9)
                 put(PreviewPrograms.COLUMN_POSTER_ART_URI, channel.image.ifEmpty { "android.resource://${context.packageName}/${R.drawable.beeb_mark}" })
             }
