@@ -487,7 +487,31 @@ class MainActivity : ComponentActivity() {
         playButton.requestFocus()
     }
     private fun play(p: Programme, next: Programme?, restart: Boolean) { startActivity(Intent(this, PlaybackActivity::class.java).putExtra("episode", p.json().toString()).putExtra("next", next?.json()?.toString()).putExtra("restart", restart)) }
-    private fun saved() { returnScreen = { saved() }; reset("Saved programmes"); val items = store.saved(); if (items.isEmpty()) content.addView(label("Save a programme from its episode page.", 20f, true)); grid(items, ::openShow) }
+    private fun saved() {
+        returnScreen = { saved() }
+        reset("Saved programmes")
+        val items = store.savedForDisplay()
+        if (items.isEmpty()) {
+            content.addView(label("Save a programme from its episode page.", 20f, true))
+            return
+        }
+        val options = arrayOf("Recently saved", "Title A–Z")
+        fun orderIndex() = if (store.savedByTitle()) 1 else 0
+        lateinit var sort: Button
+        sort = button("Sort: ${options[orderIndex()]}") {
+            AlertDialog.Builder(this).setTitle("Sort saved programmes")
+                .setSingleChoiceItems(options, orderIndex()) { dialog, index ->
+                    store.savedByTitle(index == 1)
+                    dialog.dismiss()
+                    sort.text = "Sort: ${options[index]}"
+                    content.removeAllViews()
+                    grid(store.savedForDisplay(), ::openShow)
+                    sort.requestFocus()
+                }.show()
+        }
+        pageHeader.addView(sort)
+        grid(items, ::openShow)
+    }
     private fun live() { returnScreen = { live() }; load("Live", { api.channels() }) { channels -> grid(channels.map { Programme(it.id, it.title, it.name, image = it.image) }) { p -> startActivity(Intent(this, PlaybackActivity::class.java).putExtra("channel", p.id).putExtra("title", p.title + " · " + p.subtitle)) } } }
     private fun saveBackupToDownloads(bytes: ByteArray) {
         if (android.os.Build.VERSION.SDK_INT < 29) {
