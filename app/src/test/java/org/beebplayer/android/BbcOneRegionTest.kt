@@ -17,11 +17,10 @@ class BbcOneRegionTest {
 
     @Test fun scheduleAndPlaybackUseTheSameServiceAndLeaveOtherChannelsAlone() {
         val other = Channel("bbc_scotland", "BBC Scotland")
-        val services = mapOf("bbc_one_wales" to "Wales", "bbc_one_scotland" to "Scotland",
-            "bbc_one_northern_ireland" to "Northern Ireland")
-        for ((id, nation) in services) {
-            val region = BbcOneRegion.fromService(id)
-            assertEquals(Channel(id, "BBC One $nation"), region.channel(london))
+        for (region in BbcOneRegion.entries.filterNot { it == BbcOneRegion.DEFAULT }) {
+            val id = region.service
+            assertSame(region, BbcOneRegion.fromService(id))
+            assertEquals(Channel(id, "BBC One ${region.label}"), region.channel(london))
             assertEquals(id, region.resolveLink(london.id))
             assertSame(other, region.channel(other))
             assertEquals(other.id, region.resolveLink(other.id))
@@ -34,5 +33,6 @@ class BbcOneRegionTest {
         assertEquals("bbc_one_wales", BbcOneRegion.WALES.resolveLink(route))
         assertEquals(london.id, BbcOneRegion.DEFAULT.resolveLink(route))
         assertEquals("bbc_two_england", BbcOneRegion.launcherRoute("bbc_two_england"))
+        assertEquals("bbc_one_yorks", BbcOneRegion.YORKSHIRE.resolveLink(BbcOneRegion.launcherRoute("bbc_one_north_west")))
     }
 }

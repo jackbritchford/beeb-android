@@ -5,7 +5,21 @@ internal enum class BbcOneRegion(val service: String, val label: String) {
     DEFAULT("", "BBC default"),
     WALES("bbc_one_wales", "Wales"),
     SCOTLAND("bbc_one_scotland", "Scotland"),
-    NORTHERN_IRELAND("bbc_one_northern_ireland", "Northern Ireland");
+    NORTHERN_IRELAND("bbc_one_northern_ireland", "Northern Ireland"),
+    CHANNEL_ISLANDS("bbc_one_channel_islands", "Channel Islands"),
+    EAST("bbc_one_east", "East"),
+    EAST_MIDLANDS("bbc_one_east_midlands", "East Midlands"),
+    EAST_YORKSHIRE("bbc_one_east_yorkshire", "East Yorks & Lincs"),
+    LONDON("bbc_one_london", "London"),
+    NORTH_EAST("bbc_one_north_east", "North East & Cumbria"),
+    NORTH_WEST("bbc_one_north_west", "North West"),
+    OXFORDSHIRE("bbc_one_oxford", "Oxfordshire"),
+    SOUTH("bbc_one_south", "South"),
+    SOUTH_EAST("bbc_one_south_east", "South East"),
+    SOUTH_WEST("bbc_one_south_west", "South West"),
+    WEST("bbc_one_west", "West"),
+    WEST_MIDLANDS("bbc_one_west_midlands", "West Midlands"),
+    YORKSHIRE("bbc_one_yorks", "Yorkshire");
 
     fun channel(original: Channel): Channel {
         if (this == DEFAULT || original.id != DEFAULT_SERVICE) return original
