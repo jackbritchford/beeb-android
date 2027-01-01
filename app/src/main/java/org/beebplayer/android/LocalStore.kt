@@ -28,6 +28,8 @@ class LocalStore(context: Context) {
         prefs.edit().putString("history", JSONArray(all.take(40).map { it.json() }).toString()).apply()
     }
     fun remove(showId: String) { prefs.edit().putString("history", JSONArray(history().filterNot { it.episode.showId == showId }.map { it.json() }).toString()).apply() }
+    fun autoPlayNext() = prefs.getBoolean("autoPlayNext", false)
+    fun autoPlayNext(enabled: Boolean) { prefs.edit().putBoolean("autoPlayNext", enabled).apply() }
     fun autoCaptions() = prefs.getBoolean("captionsOnRewind", true)
     fun autoCaptions(value: Boolean) { prefs.edit().putBoolean("captionsOnRewind", value).apply() }
 }
