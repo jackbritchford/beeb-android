@@ -33,10 +33,18 @@ class CatalogueIndex(context: Context, private val api: BbcApi) {
     fun search(query: String): List<Programme> = CatalogueSearch.search(indexed(), query)
     @Synchronized fun discover(show: Programme, episodes: List<Programme>) {
         if(episodes.none { it.uhd }) return
+        val existing = items.firstOrNull { it.id == show.id }
+        val discovered = show.copy(
+            image = show.image.ifBlank { existing?.image.orEmpty() },
+            summary = show.summary.ifBlank { existing?.summary.orEmpty() },
+            uhd = true,
+            hdr = episodes.any { it.hdr }
+        )
+        if (discovered == existing) return
+        val next = if (existing == null) items + discovered else items.map { if (it.id == show.id) discovered else it }
+        save(next, updated)
+        items = next
         knownUhd.add(show.id)
-        val p=show.copy(uhd=true,hdr=episodes.any { it.hdr })
-        items=items.filterNot { it.id==p.id }+p
-        save(items,updated)
     }
     @Synchronized fun refresh() {
         val result=linkedMapOf<String,Programme>()
