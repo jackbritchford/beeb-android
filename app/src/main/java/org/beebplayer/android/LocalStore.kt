@@ -11,6 +11,11 @@ data class Progress(val episode: Programme, val next: Programme?, val position: 
 }
 class LocalStore(context: Context) {
     private val prefs = context.getSharedPreferences("BeebLocal", Context.MODE_PRIVATE)
+    internal fun liveTvRegion() = LiveTvRegion.fromService(prefs.getString("bbcOneRegion", null))
+    internal fun liveTvRegion(region: LiveTvRegion) {
+        prefs.edit().putString("bbcOneRegion", region.service).apply()
+    }
+
     fun saved(): List<Programme> = runCatching { JSONArray(prefs.getString("saved", "[]")).objects().map(Programme::restore) }.getOrDefault(emptyList())
     fun isSaved(p: Programme) = saved().any { it.id == p.id }
     fun toggle(p: Programme) {

@@ -14,8 +14,9 @@ import org.junit.runner.RunWith
 class LiveHomeTest {
     @Test fun cardsPublishWithoutDuplicatesAndLinkDirectlyToLivePlayback() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        check(context.packageName.endsWith(".debug"))
-        val cards = listOf(Channel("bbc_one_london", "BBC One"), Channel("bbc_two_england", "BBC Two"))
+        check(BuildConfig.DEBUG)
+        val cards = listOf(Channel("bbc_one_wales", "BBC One Wales"), Channel("bbc_two_wales_digital", "BBC Two Wales"))
+        val routes = mutableSetOf<String>()
         val row = LiveHomeChannels.publish(context, cards)
         try {
             assertEquals(row, LiveHomeChannels.publish(context, cards))
@@ -25,12 +26,13 @@ class LiveHomeTest {
                 TvContractCompat.PreviewPrograms.COLUMN_POSTER_ART_ASPECT_RATIO), null, null, null)!!.use {
                 while (it.moveToNext()) {
                     val intent = Intent.parseUri(it.getString(0), Intent.URI_INTENT_SCHEME)
-                    assertTrue(LiveHomeChannels.channelId(intent) in cards.map { card -> card.id })
+                    routes.add(requireNotNull(LiveHomeChannels.channelId(intent)))
                     assertEquals(TvContractCompat.PreviewPrograms.ASPECT_RATIO_16_9, it.getInt(1))
                     count++
                 }
             }
             assertEquals(2, count)
+            assertEquals(setOf("bbc_one", "bbc_two"), routes)
             assertNull(LiveHomeChannels.channelId(Intent(Intent.ACTION_VIEW, Uri.parse("beeb://live/bbc_one/extra"))))
             assertNull(LiveHomeChannels.channelId(Intent(Intent.ACTION_VIEW, Uri.parse("https://live/bbc_one"))))
         } finally { PreviewChannelHelper(context).deletePreviewChannel(row) }
