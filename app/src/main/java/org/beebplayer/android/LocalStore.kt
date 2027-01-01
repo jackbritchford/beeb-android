@@ -23,6 +23,10 @@ class LocalStore(context: Context) {
     fun history(): List<Progress> = runCatching {
         JSONArray(prefs.getString("history", "[]")).objects().map { j -> Progress(Programme.restore(j.getJSONObject("episode")), j.optJSONObject("next")?.let(Programme::restore), j.optLong("position"), j.optLong("duration"), j.optBoolean("completed"), j.optLong("updated")) }.sortedByDescending { it.updated }
     }.getOrDefault(emptyList())
+
+    fun episodeDates() = EpisodeDates.restore(prefs.getString("episodeDates", null))
+    fun episodeDates(value: EpisodeDates) { prefs.edit().putString("episodeDates", value.name).apply() }
+
     private companion object {
         val historyLock = Any()
         const val EARLIER_EPISODES = "earlierEpisodePositions"

@@ -14,15 +14,16 @@ fun artwork(images: JSONObject?, episode: Boolean = false, large: Boolean = fals
     return keys.map { images?.text(it).orEmpty() }.firstOrNull { it.isNotBlank() }?.replace("{recipe}", if (large) "1920x1080" else "640x360").orEmpty()
 }
 
-data class Programme(val id: String, val title: String, val subtitle: String = "", val summary: String = "", val image: String = "", val version: String = "", val showId: String = id, val uhd: Boolean = false, val hdr: Boolean = false, val duration: String = "", val series: String = "Episodes", val position: Int = 0, val date: String = "") {
+data class Programme(val id: String, val title: String, val subtitle: String = "", val summary: String = "", val image: String = "", val version: String = "", val showId: String = id, val uhd: Boolean = false, val hdr: Boolean = false, val duration: String = "", val series: String = "Episodes", val position: Int = 0, val date: String = "", val firstBroadcast: String = "") {
     fun json() = JSONObject().put("id", id).put("title", title).put("subtitle", subtitle).put("summary", summary).put("image", image).put("version", version).put("showId", showId).put("uhd", uhd).put("hdr", hdr).put("duration", duration).put("series", series).put("position", position).put("date", date)
+        .apply { if (firstBroadcast.isNotEmpty()) put("firstBroadcast", firstBroadcast) }
     companion object {
-        fun restore(j: JSONObject) = Programme(j.text("id"), j.text("title"), j.text("subtitle"), j.text("summary"), j.text("image"), j.text("version"), j.text("showId", j.text("id")), j.optBoolean("uhd"), j.optBoolean("hdr"), j.text("duration"), j.text("series", "Episodes"), j.optInt("position"), j.text("date"))
+        fun restore(j: JSONObject) = Programme(j.text("id"), j.text("title"), j.text("subtitle"), j.text("summary"), j.text("image"), j.text("version"), j.text("showId", j.text("id")), j.optBoolean("uhd"), j.optBoolean("hdr"), j.text("duration"), j.text("series", "Episodes"), j.optInt("position"), j.text("date"), firstBroadcast = j.text("firstBroadcast"))
         fun episode(j: JSONObject): Programme {
             require(j.text("id").matches(Regex("[a-z0-9]{8}"))) { "Invalid episode identifier" }
             val v = PlaybackVersions.available(j).firstOrNull() ?: error("No standard version of this episode is currently available.")
             val sub = j.text("subtitle")
-            return Programme(j.text("id"), j.text("title"), sub, j.fields("synopses", "large", "medium", "small"), artwork(j.optJSONObject("images"), episode = true), v.text("id"), j.text("tleo_id", j.text("id")), v.optBoolean("uhd"), v.optBoolean("hdr"), v.optJSONObject("duration")?.text("text").orEmpty(), if (j.text("slice_id") != "" && sub.contains(": ")) sub.substringBefore(": ") else "Episodes", j.optInt("parent_position"), j.text("release_date_time"))
+            return Programme(j.text("id"), j.text("title"), sub, j.fields("synopses", "large", "medium", "small"), artwork(j.optJSONObject("images"), episode = true), v.text("id"), j.text("tleo_id", j.text("id")), v.optBoolean("uhd"), v.optBoolean("hdr"), v.optJSONObject("duration")?.text("text").orEmpty(), if (j.text("slice_id") != "" && sub.contains(": ")) sub.substringBefore(": ") else "Episodes", j.optInt("parent_position"), j.text("release_date_time"), firstBroadcast = v.text("first_broadcast_date_time"))
         }
         fun show(j: JSONObject) = Programme(j.text("id"), j.text("title"), summary = j.optJSONObject("synopses")?.text("medium").orEmpty(), image = artwork(j.optJSONObject("images")), uhd = j.list("initial_children").any { it.list("versions").any { v -> v.optBoolean("uhd") } })
     }
