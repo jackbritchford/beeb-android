@@ -2,6 +2,7 @@
 package org.beebplayer.android
 
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.doOnLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import android.app.AlertDialog
@@ -403,15 +404,31 @@ class MainActivity : ComponentActivity() {
             if (episodes.isEmpty()) content.addView(label("No episodes available.", 20f))
             val episodeHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             val groups = episodeGroups(episodes, store.latestEpisodesFirst())
-            fun showSeries(items: List<Programme>, page: Int = 1) {
+            fun showSeries(items: List<Programme>, page: Int = 1, focusFirst: Boolean = false) {
                 episodeHost.removeAllViews()
-                val previous = content; content = episodeHost
-                if (items.size > 30) { val bar = LinearLayout(this); if (page > 1) bar.addView(button("‹ Previous episodes") { showSeries(items, page - 1) }); if (page * 30 < items.size) bar.addView(button("More episodes ›") { showSeries(items, page + 1) }); content.addView(bar) }
-                grid(items.drop((page - 1) * 30).take(30)) { p ->
-                    val index = episodes.indexOfFirst { it.id == p.id }; val candidate = episodes.getOrNull(index + 1)
-                    val next = candidate?.takeIf { p.position > 0 && it.position > 0 || p.date.isNotEmpty() && it.date.isNotEmpty() }
-                    episode(p, next)
-                }; content = previous
+                fun pager() = LinearLayout(this).apply {
+                    if (page > 1) addView(button("‹ Previous episodes") { showSeries(items, page - 1, true) })
+                    if (page * 30 < items.size) addView(button("More episodes ›") { showSeries(items, page + 1, true) })
+                }
+                val start = (page - 1) * 30
+                val window = items.subList(start, minOf(start + 30, items.size))
+                val previous = content
+                content = episodeHost
+                try {
+                    grid(window) { p ->
+                        val index = episodes.indexOfFirst { it.id == p.id }; val candidate = episodes.getOrNull(index + 1)
+                        val next = candidate?.takeIf { p.position > 0 && it.position > 0 || p.date.isNotEmpty() && it.date.isNotEmpty() }
+                        episode(p, next)
+                    }
+                } finally {
+                    content = previous
+                }
+                val first = episodeHost.getFocusables(View.FOCUS_FORWARD).firstOrNull()
+                if (items.size > 30) {
+                    episodeHost.addView(pager(), 0)
+                    episodeHost.addView(pager())
+                }
+                if (focusFirst) first?.doOnLayout { if (it.isAttachedToWindow) it.requestFocus() }
             }
             if (groups.size > 1) {
                 val line = LinearLayout(this).apply { setPadding(0, dp(8), 0, dp(12)) }
