@@ -236,9 +236,17 @@ class MainActivity : ComponentActivity() {
             content.addView(label("Continue Watching", 24f))
             val line = LinearLayout(this)
             history.forEach { record ->
-                val target = record.target ?: record.episode
-                val view = card(target.copy(subtitle = (if (record.completed) "Up next · " else "Resume · ") + target.subtitle)) {
-                    if (record.completed && record.next == null) openShow(Programme(record.episode.showId, record.episode.title)) else episode(target, record.next)
+                val target = record.target
+                val item = target ?: record.episode
+                val action = when {
+                    target == null -> "View programme"
+                    record.completed -> "Up next"
+                    else -> "Resume"
+                }
+                val detail = if (target == null) item.title else item.subtitle.ifBlank { item.title }
+                val view = card(item.copy(subtitle = "$action · $detail")) {
+                    if (target == null) openShow(Programme(item.showId, item.title))
+                    else episode(target, record.nextAfterTarget)
                 }
                 view.setOnLongClickListener { AlertDialog.Builder(this).setMessage("Remove ${record.episode.title} from Continue Watching?").setPositiveButton("Remove") { _, _ -> store.remove(record.episode.showId); renderHome() }.setNegativeButton("Cancel", null).show(); true }
                 line.addView(view, LinearLayout.LayoutParams(dp(250), -2).apply { marginEnd = dp(16) })
@@ -567,6 +575,15 @@ class MainActivity : ComponentActivity() {
             } }
         })
         if (api.vault.configured()) content.addView(discoveryText("Forget UHD identity") { AlertDialog.Builder(this).setMessage("Remove UHD setup from this app?").setPositiveButton("Forget") { _, _ -> api.vault.forget(); settings() }.setNegativeButton("Cancel", null).show() })
+        content.addView(label("TV home", 22f))
+        content.addView(discoveryText("Add live-channel cards to TV home") {
+            val busy = Toast.makeText(this, "Updating live-channel cards…", Toast.LENGTH_SHORT); busy.show()
+            io.execute { val result = runCatching { LiveHomeChannels.publish(this, api.channels()) }; main.post { if (!isDestroyed) result.fold({ id ->
+                LiveHomeChannels.requestVisible(this, id)
+                Toast.makeText(this, "Live-channel cards published. Visibility and placement depend on your TV launcher.", Toast.LENGTH_LONG).show()
+            }, { Toast.makeText(this, "The launcher could not accept the live-channel row.", Toast.LENGTH_LONG).show() }) } }
+        })
+        content.addView(label("Episode details", 22f))
         lateinit var dates: TextView
         fun datesLabel() = "Episode dates: ${store.episodeDates().label}"
         dates = discoveryText(datesLabel()) {
@@ -576,17 +593,10 @@ class MainActivity : ComponentActivity() {
                     store.episodeDates(choices[index])
                     dates.text = datesLabel()
                     dialog.dismiss()
+                    dates.requestFocus()
                 }.show()
         }
         content.addView(dates)
-        content.addView(label("TV home", 22f))
-        content.addView(discoveryText("Add live-channel cards to TV home") {
-            val busy = Toast.makeText(this, "Updating live-channel cards…", Toast.LENGTH_SHORT); busy.show()
-            io.execute { val result = runCatching { LiveHomeChannels.publish(this, api.channels()) }; main.post { if (!isDestroyed) result.fold({ id ->
-                LiveHomeChannels.requestVisible(this, id)
-                Toast.makeText(this, "Live-channel cards published. Visibility and placement depend on your TV launcher.", Toast.LENGTH_LONG).show()
-            }, { Toast.makeText(this, "The launcher could not accept the live-channel row.", Toast.LENGTH_LONG).show() }) } }
-        })
         content.addView(label("Subtitles", 22f))
         content.addView(discoveryText("Captions on 10-second rewind: ${if (store.autoCaptions()) "On" else "Off"}") {
             store.autoCaptions(!store.autoCaptions())

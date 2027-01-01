@@ -37,13 +37,14 @@ class EpisodeDatesDeviceTest {
         try {
             val intent = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_APPLICATION_PREFERENCES)
             ActivityScenario.launch<MainActivity>(intent).use { scenario ->
-                fun settingsLabel(label: String, focus: Boolean) {
+                fun settingsLabel(label: String, focus: Boolean, expectFocused: Boolean = false) {
                     waitFor(label) {
                         var found = false
                         scenario.onActivity { activity ->
                             val row = views(activity.window.decorView).filterIsInstance<TextView>()
                                 .firstOrNull { it.text == label && it.isShown && it.isLaidOut }
-                            found = activity.hasWindowFocus() && row != null && (!focus || row.requestFocus())
+                            found = activity.hasWindowFocus() && row != null && (!focus || row.requestFocus()) &&
+                                (!expectFocused || row.hasFocus())
                         }
                         found
                     }
@@ -55,7 +56,7 @@ class EpisodeDatesDeviceTest {
                 }
                 repeat(2) { ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN) }
                 ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
-                settingsLabel("Episode dates: Both dates", false)
+                settingsLabel("Episode dates: Both dates", focus = false, expectFocused = true)
                 scenario.recreate()
                 settingsLabel("Episode dates: Both dates", false)
                 val episode = Programme("m0000001", "Archive fixture", duration = "30 min", date = "2024-07-19",
