@@ -66,10 +66,34 @@ class MainActivity : ComponentActivity() {
     private val ink = Color.rgb(16, 16, 22)
     private var homeFeed: Home? = null
     private var featureIndex = 0
-    private var banner: View? = null
+    private var advanceBanner: (() -> Unit)? = null
+    private var liveCards = emptyList<ChannelCard>()
+    private var refreshingLive = false
     private var returnScreen: () -> Unit = { home() }
-    private val rotate = object : Runnable { override fun run() { if (currentTab == "Home" && backStack.isEmpty() && !body.hasFocus()) { featureIndex++; renderHome() }; main.postDelayed(this, 8000) } }
-    private val liveRefresh = object : Runnable { override fun run() { if (currentTab == "Live" && backStack.isEmpty()) live(); main.postDelayed(this, 60_000) } }
+    private val rotate = object : Runnable {
+        override fun run() {
+            if (!body.hasFocus()) advanceBanner?.invoke()
+            main.postDelayed(this, 8000)
+        }
+    }
+    private val liveRefresh = object : Runnable {
+        override fun run() {
+            if (liveCards.isNotEmpty() && !refreshingLive) {
+                val screen = generation
+                refreshingLive = true
+                io.execute {
+                    val channels = runCatching { api.channels() }.getOrNull()
+                    main.post {
+                        refreshingLive = false
+                        if (generation == screen && !isDestroyed && !channels.isNullOrEmpty()) {
+                            showChannels(channels)
+                        }
+                    }
+                }
+            }
+            main.postDelayed(this, 60_000)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -144,7 +168,9 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun reset(title: String): Int {
-        generation++; searchRevision++; searchTask?.cancel(true); searchInput = null; searchUpdate?.let(main::removeCallbacks); body.removeAllViews(); banner = null
+        generation++; searchRevision++; searchTask?.cancel(true); searchInput = null; searchUpdate?.let(main::removeCallbacks); body.removeAllViews()
+        advanceBanner = null
+        liveCards = emptyList()
         updateTabs()
         pageHeader = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, dp(8)) }
         if (title != "Home") {
@@ -159,15 +185,20 @@ class MainActivity : ComponentActivity() {
         io.execute { val result = runCatching(task); main.post { if (generation == id && !isDestroyed) { content.removeView(spinner); result.fold(done) { error -> content.addView(label(error.message ?: "Unable to load", 19f, true)); content.addView(button("Retry") { load(title, task, done) }) } } } }
     }
     private fun image(url: String, height: Int) = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF24212A.toInt()); layoutParams = LinearLayout.LayoutParams(-1, dp(height)); contentDescription = null; if (url.isNotEmpty()) Images.load(api, url, this) }
-    private fun card(p: Programme, action: () -> Unit): View = LinearLayout(this).apply {
+    private fun card(
+        p: Programme,
+        art: ImageView = image(p.image, 140),
+        caption: TextView = label(p.subtitle.ifEmpty { p.title }, 17f),
+        action: () -> Unit
+    ): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(4), dp(4), dp(4))
         isFocusable = true; isFocusableInTouchMode = true; contentDescription = p.title + " " + p.subtitle
-        val art = image(p.image, 140).apply {
+        art.apply {
             background = GradientDrawable().apply { setColor(0xFF24212A.toInt()); cornerRadius = dp(8).toFloat() }
             clipToOutline = true
         }
         addView(art)
-        val caption = label(p.subtitle.ifEmpty { p.title }, 17f).apply { maxLines = 2; minLines = 2; setPadding(dp(2), dp(10), dp(2), 0) }
+        caption.apply { maxLines = 2; minLines = 2; setPadding(dp(2), dp(10), dp(2), 0) }
         addView(caption)
         if (p.uhd) addView(label(if (p.hdr) "4K HDR" else "4K", 12f, true))
         setOnFocusChangeListener { _, on ->
@@ -185,11 +216,14 @@ class MainActivity : ComponentActivity() {
         content.addView(HorizontalScrollView(this).apply { clipToPadding = false; addView(line) })
     }
     private fun grid(items: List<Programme>, onSelect: (Programme) -> Unit) {
+        gridCards(items.map { p -> card(p) { onSelect(p) } })
+    }
+    private fun gridCards(cards: List<View>) {
         val available = resources.displayMetrics.widthPixels / resources.displayMetrics.density - 116
         val columns = maxOf(2, (available / 265).toInt())
-        items.chunked(columns).forEach { group ->
+        cards.chunked(columns).forEach { group ->
             val line = LinearLayout(this)
-            group.forEach { p -> line.addView(card(p) { onSelect(p) }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(10), dp(12)) }) }
+            group.forEach { view -> line.addView(view, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(10), dp(12)) }) }
             repeat(columns - group.size) { line.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }; content.addView(line)
         }
     }
@@ -229,7 +263,9 @@ class MainActivity : ComponentActivity() {
                 } else false
             }
             panel.setOnClickListener { openShow(feed.features[Math.floorMod(featureIndex, feed.features.size)].show) }
-            updateFeature(); content.addView(panel); banner = panel
+            updateFeature()
+            content.addView(panel)
+            if (feed.features.size > 1) advanceBanner = { featureIndex++; updateFeature() }
         }
         val history = store.history()
         if (history.isNotEmpty()) {
@@ -488,7 +524,63 @@ class MainActivity : ComponentActivity() {
     }
     private fun play(p: Programme, next: Programme?, restart: Boolean) { startActivity(Intent(this, PlaybackActivity::class.java).putExtra("episode", p.json().toString()).putExtra("next", next?.json()?.toString()).putExtra("restart", restart)) }
     private fun saved() { returnScreen = { saved() }; reset("Saved programmes"); val items = store.saved(); if (items.isEmpty()) content.addView(label("Save a programme from its episode page.", 20f, true)); grid(items, ::openShow) }
-    private fun live() { returnScreen = { live() }; load("Live", { api.channels() }) { channels -> grid(channels.map { Programme(it.id, it.title, it.name, image = it.image) }) { p -> startActivity(Intent(this, PlaybackActivity::class.java).putExtra("channel", p.id).putExtra("title", p.title + " · " + p.subtitle)) } } }
+    private fun live() {
+        returnScreen = { live() }
+        load("Live", {
+            api.channels().also { check(it.isNotEmpty()) { "No live channels available." } }
+        }, ::showChannels)
+    }
+
+    private inner class ChannelCard(initial: Channel) {
+        var channel = initial
+            private set
+        private val art = image(initial.image, 140)
+        private fun Channel.captionText() = if (title.isBlank() || title == name) name else "$name\n$title"
+        private val caption = label(initial.captionText(), 17f).apply {
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val view = card(Programme(initial.id, initial.title, initial.name), art, caption) {
+            startActivity(Intent(this@MainActivity, PlaybackActivity::class.java)
+                .putExtra("channel", channel.id)
+                .putExtra("title", channel.title + " · " + channel.name))
+        }
+
+        fun update(next: Channel) {
+            if (channel == next) return
+            if (next.image != channel.image) {
+                // Invalidate any late response for the preceding broadcast.
+                art.tag = null
+                art.setImageDrawable(null)
+                if (next.image.isNotEmpty()) Images.load(api, next.image, art)
+            }
+            channel = next
+            caption.text = next.captionText()
+            view.contentDescription = next.title + " " + next.name
+        }
+    }
+
+    private fun showChannels(channels: List<Channel>) {
+        // Schedule changes are frequent. Rebuild only for a different lineup or renamed channel.
+        val sameLineup = channels.size == liveCards.size && channels.indices.all { index ->
+            val old = liveCards[index].channel
+            old.id == channels[index].id && old.name == channels[index].name
+        }
+        if (sameLineup) {
+            channels.forEachIndexed { index, channel -> liveCards[index].update(channel) }
+            return
+        }
+        val index = liveCards.indexOfFirst { it.view.hasFocus() }
+        val focused = liveCards.getOrNull(index)?.channel?.id
+        content.removeAllViews()
+        liveCards = channels.map { ChannelCard(it) }
+        gridCards(liveCards.map { it.view })
+        if (focused != null) {
+            val target = liveCards.firstOrNull { it.channel.id == focused }
+                ?: liveCards.getOrNull(index.coerceAtMost(liveCards.lastIndex))
+            target?.view?.requestFocus()
+        }
+    }
+
     private fun saveBackupToDownloads(bytes: ByteArray) {
         if (android.os.Build.VERSION.SDK_INT < 29) {
             pendingBackup = bytes
