@@ -159,7 +159,7 @@ class MainActivity : ComponentActivity() {
         io.execute { val result = runCatching(task); main.post { if (generation == id && !isDestroyed) { content.removeView(spinner); result.fold(done) { error -> content.addView(label(error.message ?: "Unable to load", 19f, true)); content.addView(button("Retry") { load(title, task, done) }) } } } }
     }
     private fun image(url: String, height: Int) = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF24212A.toInt()); layoutParams = LinearLayout.LayoutParams(-1, dp(height)); contentDescription = null; if (url.isNotEmpty()) Images.load(api, url, this) }
-    private fun card(p: Programme, action: () -> Unit): View = LinearLayout(this).apply {
+    private fun card(p: Programme, action: () -> Unit): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(4), dp(4), dp(4))
         isFocusable = true; isFocusableInTouchMode = true; contentDescription = p.title + " " + p.subtitle
         val art = image(p.image, 140).apply {
@@ -241,6 +241,23 @@ class MainActivity : ComponentActivity() {
                     if (record.completed && record.next == null) openShow(Programme(record.episode.showId, record.episode.title)) else episode(target, record.next)
                 }
                 view.setOnLongClickListener { AlertDialog.Builder(this).setMessage("Remove ${record.episode.title} from Continue Watching?").setPositiveButton("Remove") { _, _ -> store.remove(record.episode.showId); renderHome() }.setNegativeButton("Cancel", null).show(); true }
+                val heading = label((record.target ?: record.episode).title, 18f).apply {
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setTypeface(typeface, Typeface.BOLD)
+                }
+                view.addView(heading, 1)
+                if (!record.completed && record.duration > 0) {
+                    val percent = (100.0 * record.position / record.duration).toInt().coerceIn(0, 100)
+                    val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                        max = 100
+                        this.progress = percent
+                        progressTintList = android.content.res.ColorStateList.valueOf(pink)
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }
+                    view.addView(progress, 1, LinearLayout.LayoutParams(-1, dp(6)))
+                    view.contentDescription = "${view.contentDescription}, $percent% watched"
+                }
                 line.addView(view, LinearLayout.LayoutParams(dp(250), -2).apply { marginEnd = dp(16) })
             }
             content.addView(HorizontalScrollView(this).apply { addView(line) })
