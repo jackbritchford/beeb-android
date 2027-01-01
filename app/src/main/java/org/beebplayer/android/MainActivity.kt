@@ -463,7 +463,7 @@ class MainActivity : ComponentActivity() {
         val playButton = button(if (resumable) "Resume" else "Play") {
             dialog.dismiss()
             play(p, next, false)
-        }
+        }.apply { contentDescription = text }
         actions.addView(playButton, LinearLayout.LayoutParams(-2, dp(54)))
         if (resumable) actions.addView(button("Start over") { dialog.dismiss(); play(p, next, true) }, LinearLayout.LayoutParams(-2, dp(54)).apply { marginStart = dp(16) })
         info.addView(actions,RelativeLayout.LayoutParams(-1,dp(58)).apply { addRule(RelativeLayout.ALIGN_PARENT_BOTTOM) })
