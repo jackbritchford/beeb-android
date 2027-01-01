@@ -371,10 +371,45 @@ class MainActivity : ComponentActivity() {
     }
     private fun page(key: String, category: Boolean, number: Int) {
         if (backStack.isEmpty()) backStack.add { browse() }
-        returnScreen = { page(key, category, number) }
         load(key.replaceFirstChar(Char::uppercase), { api.page(key, category, number) }) { result ->
-            val bar = LinearLayout(this); if (number > 1) bar.addView(button("‹ Previous") { page(key, category, number - 1) }); bar.addView(label("  Page $number / ${result.totalPages}  ", 18f)); if (number < result.totalPages) bar.addView(button("Next ›") { page(key, category, number + 1) }); content.addView(bar)
-            grid(result.shows, ::openShow)
+            showPage(key, category, result)
+        }
+    }
+
+    private fun showPage(key: String, category: Boolean, result: Page, selected: Int = 0, offset: Int = 0) {
+        val number = result.number
+        fun controls() = LinearLayout(this).apply {
+            if (number > 1) addView(button("‹ Previous") { page(key, category, number - 1) })
+            addView(label("  Page $number / ${result.totalPages}  ", 18f))
+            if (number < result.totalPages) addView(button("Next ›") { page(key, category, number + 1) })
+        }
+
+        val scroll = body.parent as ScrollView
+        grid(result.shows) { show ->
+            // Keep one page of metadata, without holding its artwork or view hierarchy.
+            val index = result.shows.indexOf(show)
+            val position = scroll.scrollY
+            returnScreen = {
+                reset(key.replaceFirstChar(Char::uppercase))
+                showPage(key, category, result, index, position)
+            }
+            openShow(show)
+        }
+        val target = content.getFocusables(View.FOCUS_FORWARD).getOrNull(selected)
+        val top = controls()
+        content.addView(top, 0)
+        if (result.shows.isEmpty()) {
+            content.addView(label("No programmes on this page.", 18f, true))
+        } else if (result.totalPages > 1 && content.childCount > 2) {
+            content.addView(controls())
+        }
+
+        val screen = generation
+        content.post {
+            if (generation == screen) {
+                (target ?: top.getFocusables(View.FOCUS_FORWARD).firstOrNull())?.requestFocus()
+                scroll.scrollTo(0, offset)
+            }
         }
     }
     private fun openShow(show: Programme) {
