@@ -131,6 +131,7 @@ class MainActivity : ComponentActivity() {
     private fun updateTabs() {
         tabViews.forEach { (name, item) ->
             val selected = name == currentTab
+            item.isSelected = selected
             val focused = item.hasFocus()
             (item.getChildAt(0) as TextView).apply {
                 setTextColor(if (selected || focused) Color.WHITE else 0xFFAAA9B2.toInt())
@@ -148,7 +149,10 @@ class MainActivity : ComponentActivity() {
         updateTabs()
         pageHeader = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, dp(8)) }
         if (title != "Home") {
-            pageHeader.addView(label(title, 30f).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
+            pageHeader.addView(label(title, 30f).apply {
+                setTypeface(typeface, Typeface.BOLD)
+                androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
             body.addView(pageHeader)
         }
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; clipChildren = false }; body.addView(content)
@@ -576,9 +580,15 @@ class MainActivity : ComponentActivity() {
             }, { Toast.makeText(this, "The launcher could not accept the live-channel row.", Toast.LENGTH_LONG).show() }) } }
         })
         content.addView(label("Subtitles", 22f))
-        content.addView(discoveryText("Captions on 10-second rewind: ${if (store.autoCaptions()) "On" else "Off"}") {
-            store.autoCaptions(!store.autoCaptions())
-            (content.findFocus() as? TextView)?.text="Captions on 10-second rewind: ${if(store.autoCaptions()) "On" else "Off"}"
+        content.addView(Switch(this).apply {
+            text = "Captions on 10-second rewind"
+            textSize = 19f
+            setTextColor(Color.WHITE)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            switchPadding = dp(18)
+            focus(this)
+            isChecked = store.autoCaptions()
+            setOnCheckedChangeListener { _, enabled -> store.autoCaptions(enabled) }
         })
         content.addView(discoveryText("Android caption appearance settings") { runCatching { startActivity(Intent(android.provider.Settings.ACTION_CAPTIONING_SETTINGS)) }.onFailure { Toast.makeText(this, "Caption settings are unavailable on this device", Toast.LENGTH_LONG).show() } })
         content.addView(label("Independent BBC player · GPL-3.0-or-later", 17f, true))
