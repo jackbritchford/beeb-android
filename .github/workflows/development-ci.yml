@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-name: Beeb — Development CI
+name: Beeb — Preview CI
 
 on:
   pull_request:
@@ -86,8 +86,9 @@ jobs:
     if: github.run_attempt == '1' && github.actor == github.triggering_actor
     permissions:
       contents: read
+      actions: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     outputs:
       digest: ${{ steps.input.outputs.digest }}
       artifact: ${{ steps.transfer.outputs.artifact-id }}
@@ -134,17 +135,36 @@ jobs:
           esac
           ./gradlew --no-daemon "${tasks[@]}" :app:assembleDebug
 
+      # A proposed workflow cannot authorise its own signing protocol.
+      - name: Check automatic signing eligibility
+        id: automatic
+        if: needs.authorize.outputs.persistent == 'true' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          path="repos/$GITHUB_REPOSITORY/contents/.github/workflows/development-ci.yml"
+          reviewed=$(gh api "$path?ref=main" --jq .sha)
+          tested=$(gh api "$path?ref=$GITHUB_SHA" --jq .sha)
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$GITHUB_BASE_REF" != main ]]; then
+            echo "### Verification only — automatic signing requires a PR into main." >> "$GITHUB_STEP_SUMMARY"
+          elif [[ -z "$reviewed" || "$reviewed" != "$tested" ]]; then
+            echo "### Verification only — this change modifies the Preview build workflow. No signing input or APK was published." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "eligible=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Verify APK for signing
-        if: needs.authorize.outputs.persistent == 'true'
+        if: needs.authorize.outputs.persistent == 'true' && (steps.automatic.outputs.eligible == 'true' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
         id: input
         run: python3 scripts/development-apk.py --prepare
 
       - name: Transfer verified APK to isolated signer
-        if: needs.authorize.outputs.persistent == 'true'
+        if: steps.input.outcome == 'success'
         id: transfer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: signing-input-${{ github.run_id }}
+          name: signing-input-${{ github.run_id }}-${{ github.sha }}-${{ steps.input.outputs.digest }}-${{ env.VERIFICATION }}
           path: ${{ runner.temp }}/beeb-input.bin
           if-no-files-found: error
           compression-level: 0
@@ -174,10 +194,60 @@ jobs:
           DOWNLOAD: ${{ steps.upload.outputs.artifact-url }}
         run: printf '\n[Download APK, checksum and metadata](%s)\n' "$DOWNLOAD" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Verify the signed Preview for this commit
+        id: signed
+        if: steps.automatic.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions/workflows/preview-sign.yml/runs"
+          title="Sign Preview build $GITHUB_RUN_ID"
+          for attempt in {1..68}; do
+            runs=$(gh api "$api?event=workflow_run&branch=main&per_page=100")
+            run=$(jq -c --arg title "$title" '[.workflow_runs[] | select(.display_title == $title and .run_attempt == 1)] | first // empty' <<< "$runs")
+            if [[ -n "$run" && $(jq -r .status <<< "$run") == completed ]]; then
+              if [[ $(jq -r .conclusion <<< "$run") != success ]]; then
+                echo "::error::Preview signing failed. See $(jq -r .html_url <<< "$run")"
+                exit 1
+              fi
+              id=$(jq -r .id <<< "$run")
+              gh run download "$id" --repo "$GITHUB_REPOSITORY" --pattern 'Beeb-debug-*' --dir "$RUNNER_TEMP/signed"
+              python3 -I scripts/development-apk.py --received
+              exit 0
+            fi
+            sleep 15
+          done
+          echo '::error::Timed out waiting for the automatic Preview signer'
+          exit 1
+
+      - name: Publish signed Preview APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.signed.outcome == 'success'
+        id: signed-upload
+        with:
+          name: ${{ steps.signed.outputs.name }}
+          path: |
+            ${{ runner.temp }}/beeb-download/${{ steps.signed.outputs.name }}.apk
+            ${{ runner.temp }}/beeb-download/${{ steps.signed.outputs.name }}.apk.sha256
+            ${{ runner.temp }}/beeb-download/metadata.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ github.event_name == 'pull_request' && 3 || 7 }}
+
+      - name: Link the APK on this build summary
+        if: steps.signed-upload.outcome == 'success'
+        env:
+          DOWNLOAD: ${{ steps.signed-upload.outputs.artifact-url }}
+        run: |
+          : "${DOWNLOAD:?Missing signed artifact URL}"
+          printf '### Signed Preview APK\n[Download APK, checksum and metadata](%s)\n' "$DOWNLOAD" >> "$GITHUB_STEP_SUMMARY"
+
   sign:
-    name: Sign Beeb Preview
+    name: Sign main Preview (manual approval)
     needs: [authorize, build]
     if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
       needs.authorize.outputs.persistent == 'true' &&
       github.run_attempt == '1' && github.actor == github.triggering_actor
     environment: development-signing
@@ -198,7 +268,7 @@ jobs:
       - name: Load the administrator-reviewed verifier and check workflow identity
         env:
           GH_TOKEN: ${{ github.token }}
-          TRUSTED: ${{ vars.BEEB_SIGNING_REVISION }}
+          TRUSTED: ${{ vars.BEEB_MAIN_SIGNING_REVISION || vars.BEEB_SIGNING_REVISION }}
           ARTIFACT_ID: ${{ needs.build.outputs.artifact }}
         shell: bash
         run: |
